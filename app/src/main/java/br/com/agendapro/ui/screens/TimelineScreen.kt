@@ -1,0 +1,433 @@
+package br.com.agendapro.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EventBusy
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import br.com.agendapro.data.model.OrigemCadastro
+import br.com.agendapro.data.model.Servico
+import br.com.agendapro.ui.components.BentoCard
+import br.com.agendapro.ui.theme.BentoBackgroundOled
+import br.com.agendapro.ui.theme.BentoBorderSubtle
+import br.com.agendapro.ui.theme.BentoErrorAccent
+import br.com.agendapro.ui.theme.BentoSurfacePressed
+import br.com.agendapro.ui.theme.BentoTextMuted
+import br.com.agendapro.ui.theme.BentoTextSecondary
+import br.com.agendapro.ui.theme.BentoWhite
+import br.com.agendapro.ui.theme.TabularBodyStyle
+import br.com.agendapro.ui.theme.TabularLabelStyle
+import br.com.agendapro.ui.viewmodel.AgendaUiState
+import java.text.NumberFormat
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
+
+@Composable
+fun TimelineScreen(
+    uiState: AgendaUiState,
+    onSelecionarData: (LocalDate) -> Unit,
+    onAlterarMes: (Long) -> Unit,
+    onAbrirNovoServico: () -> Unit,
+    onAlternarConclusao: (Servico) -> Unit,
+    onEditarServico: (Servico) -> Unit,
+    onExcluirServico: (Servico) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val localePt = remember { Locale("pt", "BR") }
+    val dataSelecionada = uiState.dataSelecionada
+    val inicioSemana = remember(dataSelecionada) {
+        dataSelecionada.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+    }
+    val diasSemana = remember(inicioSemana) {
+        (0..6).map { inicioSemana.plusDays(it.toLong()) }
+    }
+    val diasComServico = remember(uiState.todosServicos) {
+        uiState.todosServicos.map { it.toLocalDateTime().toLocalDate() }.toSet()
+    }
+    val formatoMesAno = remember(dataSelecionada) {
+        val mes = dataSelecionada.month.getDisplayName(TextStyle.FULL, localePt)
+            .replaceFirstChar { it.uppercase() }
+        "$mes ${dataSelecionada.year}"
+    }
+    val formatoDiaCompleto = remember {
+        DateTimeFormatter.ofPattern("dd 'de' MMMM", localePt)
+    }
+
+    val cronologiaOrdenada = remember(uiState.servicosDoDia) {
+        uiState.servicosDoDia.sortedBy { it.toLocalDateTime() }
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(BentoBackgroundOled),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Seletor Horizontal Interativo de 7 Dias
+        item {
+            BentoCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            val novaData = dataSelecionada.minusWeeks(1)
+                            if (YearMonth.from(novaData) != uiState.mesAtual) {
+                                onAlterarMes(-1)
+                            }
+                            onSelecionarData(novaData)
+                        }
+                    ) {
+                        Icon(
+                            Icons.Default.ChevronLeft,
+                            contentDescription = "Semana anterior",
+                            tint = BentoWhite
+                        )
+                    }
+
+                    Text(
+                        text = formatoMesAno,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = BentoWhite
+                    )
+
+                    IconButton(
+                        onClick = {
+                            val novaData = dataSelecionada.plusWeeks(1)
+                            if (YearMonth.from(novaData) != uiState.mesAtual) {
+                                onAlterarMes(1)
+                            }
+                            onSelecionarData(novaData)
+                        }
+                    ) {
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = "Próxima semana",
+                            tint = BentoWhite
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    diasSemana.forEach { dia ->
+                        val ativo = dia == dataSelecionada
+                        val temServico = diasComServico.contains(dia)
+                        val letraDia = dia.dayOfWeek
+                            .getDisplayName(TextStyle.NARROW, localePt)
+                            .uppercase()
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(if (ativo) BentoWhite else BentoBackgroundOled)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (ativo) BentoWhite else BentoBorderSubtle,
+                                    shape = RoundedCornerShape(18.dp)
+                                )
+                                .clickable { onSelecionarData(dia) }
+                                .padding(vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = letraDia,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (ativo) BentoBackgroundOled else BentoTextSecondary
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = dia.dayOfMonth.toString().padStart(2, '0'),
+                                style = TabularBodyStyle.copy(
+                                    color = if (ativo) BentoBackgroundOled else BentoWhite,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            temServico && ativo -> BentoBackgroundOled
+                                            temServico -> BentoWhite
+                                            else -> androidx.compose.ui.graphics.Color.Transparent
+                                        }
+                                    )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Eventos/Feriados Google Calendar do Dia (Somente Leitura)
+        if (uiState.eventosExternosDoDia.isNotEmpty()) {
+            item {
+                BentoCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(14.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.EventBusy,
+                            contentDescription = null,
+                            tint = BentoWhite,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "GOOGLE CALENDAR (SOMENTE LEITURA)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BentoTextSecondary
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    uiState.eventosExternosDoDia.forEach { ev ->
+                        val horario = if (ev.diaInteiro) {
+                            if (ev.ehFeriado) "Feriado" else "Dia inteiro"
+                        } else {
+                            "${ev.inicio.format(DateTimeFormatter.ofPattern("HH:mm"))} - " +
+                                ev.fim.format(DateTimeFormatter.ofPattern("HH:mm"))
+                        }
+                        Text(
+                            text = "• ${ev.titulo} ($horario)",
+                            style = TabularBodyStyle.copy(color = BentoWhite)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Cabeçalho do Dia + Ação Rápida
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = dataSelecionada.format(formatoDiaCompleto),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = BentoWhite
+                    )
+                    Text(
+                        text = "${cronologiaOrdenada.size} serviço(s) agendado(s)",
+                        style = TabularLabelStyle.copy(color = BentoTextSecondary)
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = BentoWhite,
+                    modifier = Modifier.clickable(onClick = onAbrirNovoServico)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Adicionar serviço",
+                            tint = BentoBackgroundOled,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Agendar",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = BentoBackgroundOled
+                        )
+                    }
+                }
+            }
+        }
+
+        if (cronologiaOrdenada.isEmpty()) {
+            item {
+                BentoCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Nenhum atendimento nesta data.",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = BentoWhite
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Toque em Agendar para cadastrar manualmente ou por comando de voz.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BentoTextSecondary
+                    )
+                }
+            }
+        } else {
+            items(cronologiaOrdenada, key = { it.id }) { servico ->
+                TimelineServicoCard(
+                    servico = servico,
+                    onAlternarConclusao = { onAlternarConclusao(servico) },
+                    onEditar = { onEditarServico(servico) },
+                    onExcluir = { onExcluirServico(servico) }
+                )
+            }
+        }
+
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun TimelineServicoCard(
+    servico: Servico,
+    onAlternarConclusao: () -> Unit,
+    onEditar: () -> Unit,
+    onExcluir: () -> Unit
+) {
+    val moeda = remember { NumberFormat.getCurrencyInstance(Locale("pt", "BR")) }
+    val horaFormatada = servico.toLocalDateTime().format(DateTimeFormatter.ofPattern("HH:mm"))
+
+    BentoCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+        onClick = onAlternarConclusao
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onAlternarConclusao) {
+                Icon(
+                    imageVector = if (servico.concluido) {
+                        Icons.Default.CheckCircle
+                    } else {
+                        Icons.Default.RadioButtonUnchecked
+                    },
+                    contentDescription = "Alternar conclusão",
+                    tint = if (servico.concluido) BentoWhite else BentoTextMuted
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = horaFormatada,
+                        style = TabularLabelStyle.copy(
+                            color = if (servico.concluido) BentoTextMuted else BentoWhite
+                        )
+                    )
+                    if (servico.origemEnum() == OrigemCadastro.VOZ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = BentoSurfacePressed
+                        ) {
+                            Text(
+                                text = "VOZ",
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BentoTextSecondary
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(3.dp))
+
+                Text(
+                    text = servico.titulo,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (servico.concluido) BentoTextSecondary else BentoWhite,
+                    textDecoration = if (servico.concluido) {
+                        TextDecoration.LineThrough
+                    } else {
+                        TextDecoration.None
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(Modifier.height(4.dp))
+
+                Text(
+                    text = moeda.format(servico.valor),
+                    style = TabularBodyStyle.copy(
+                        color = if (servico.concluido) BentoTextMuted else BentoTextSecondary
+                    )
+                )
+            }
+
+            IconButton(onClick = onEditar) {
+                Icon(
+                    Icons.Default.Edit,
+                    contentDescription = "Editar serviço",
+                    tint = BentoTextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            IconButton(onClick = onExcluir) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = "Excluir serviço",
+                    tint = BentoErrorAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
