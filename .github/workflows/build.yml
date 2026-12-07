@@ -29,11 +29,20 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          echo "$GOOGLE_SERVICES_JSON" > app/google-services.json
-          echo "GEMINI_API_KEY=$GEMINI_API_KEY" > local.properties
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          CLEAN_KEY=$(printf '%s' "$GEMINI_API_KEY" | tr -d '[:space:]')
+          if [ -z "$CLEAN_KEY" ]; then
+            echo "ERRO: O secret GEMINI_API_KEY está vazio no GitHub!"
+            exit 1
+          fi
+          echo "GEMINI_API_KEY=$CLEAN_KEY" > local.properties
+          echo "Chave Gemini injetada com sucesso (${#CLEAN_KEY} caracteres)"
 
       - name: Compilar APK de Debug
         run: gradle assembleDebug --no-daemon
+
+      - name: Exibir SHA-1 do APK de Debug
+        run: keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep SHA1
 
       - name: Publicar APK para Download
         uses: actions/upload-artifact@v4
