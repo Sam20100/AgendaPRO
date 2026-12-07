@@ -33,7 +33,7 @@ jobs:
           echo "GEMINI_API_KEY=$GEMINI_API_KEY" > local.properties
 
       - name: Compilar APK de Debug
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug --no-daemon
 
       - name: Publicar APK para Download
         uses: actions/upload-artifact@v4
