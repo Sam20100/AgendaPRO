@@ -3,23 +3,27 @@ package br.com.agendapro
 import android.app.Application
 import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.firestoreSettings
-import com.google.firebase.firestore.persistentCacheSettings
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.PersistentCacheSettings
 
 class AgendaProApp : Application() {
+
+    companion object {
+        const val FIRESTORE_DATABASE_ID = "ai-studio-android-agendapr-3291342f-025f-4b75-aef5-7c752006ce7c"
+    }
+
     override fun onCreate() {
         super.onCreate()
         FirebaseApp.initializeApp(this)
 
-        // Persistência offline local ativada antes de qualquer operação no Firestore
-        val firestore = FirebaseFirestore.getInstance()
-        val settings = firestoreSettings {
-            setLocalCacheSettings(
-                persistentCacheSettings {
-                    setSizeBytes(100L * 1024L * 1024L) // 100 MB de cache local
-                }
+        val settings = FirebaseFirestoreSettings.Builder()
+            .setLocalCacheSettings(
+                PersistentCacheSettings.newBuilder()
+                    .setSizeBytes(100L * 1024L * 1024L) // 100 MB de cache offline
+                    .build()
             )
-        }
-        firestore.firestoreSettings = settings
+            .build()
+
+        FirebaseFirestore.getInstance(FIRESTORE_DATABASE_ID).firestoreSettings = settings
     }
 }
