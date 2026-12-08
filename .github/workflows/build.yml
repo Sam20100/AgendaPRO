@@ -42,11 +42,15 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Exibir SHA-1 do APK de Debug
-        run: keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep SHA1
+        run: |
+          APK_PATH=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
+          echo "APK localizado em: $APK_PATH"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "$APK_PATH"
 
       - name: Publicar APK para Download
         uses: actions/upload-artifact@v4
         with:
           name: AgendaPro-Debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
