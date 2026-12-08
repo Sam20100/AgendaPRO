@@ -1,6 +1,7 @@
 package br.com.agendapro.data.repository
 
 import br.com.agendapro.AgendaProApp
+import br.com.agendapro.data.model.OrigemCadastro
 import br.com.agendapro.data.model.ResumoFinanceiro
 import br.com.agendapro.data.model.Servico
 import com.google.firebase.Timestamp
@@ -11,10 +12,12 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
-import java.time.Instant
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 import java.util.Date
 
 class ServicoRepository(
@@ -45,7 +48,7 @@ class ServicoRepository(
                 batch.commit().await()
             }
         } catch (_: Exception) {
-            // Ignora falhas de rede durante rotina silenciosa de limpeza offline-first
+            // Falha silenciosa durante rotina de limpeza offline-first
         }
     }
 
@@ -66,33 +69,47 @@ class ServicoRepository(
         awaitClose { listener.remove() }
     }
 
-    fun calcularResumoFinanceiro(servicos: List<Servico>): ResumoFinanceiro {
+    fun calcularResumoFinanceiro(
+        servicos: List<Servico>,
+        mesSelecionado: YearMonth = YearMonth.now(),
+        hoje: LocalDate = LocalDate.now()
+    ): ResumoFinanceiro {
         val zone = ZoneId.systemDefault()
-        val hoje = LocalDate.now(zone)
+        val inicioSemana = hoje.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val fimSemana = hoje.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
 
-        var recebidoHoje = 0.0
-        var previstoHoje = 0.0
-        var recebidoMes = 0.0
-        var previstoMes = 0.0
+        var receitaSemanaAtual = 0.0
+        var receitaMesSelecionado = 0.0
+        var totalServicosSemana = 0
+        var totalServicosMes = 0
 
         for (servico in servicos) {
-            val dataServico = servico.dataExecucao?.toDate()?.toInstant()?.atZone(zone)?.toLocalDate() ?: continue
-            val mesmoMes = dataServico.year == hoje.year && dataServico.month == hoje.month
-            val mesmoDia = dataServico == hoje
+            val dataServico = servico.dataExecucao.toDate()
+                .toInstant()
+                .atZone(zone)
+                .toLocalDate()
 
-            if (mesmoMes) {
-                if (servico.concluido) recebidoMes += servico.valor else previstoMes += servico.valor
+            val noMesSelecionado = dataServico.year == mesSelecionado.year &&
+                dataServico.month == mesSelecionado.month
+
+            val naSemanaAtual = !dataServico.isBefore(inicioSemana) && !dataServico.isAfter(fimSemana)
+
+            if (noMesSelecionado) {
+                totalServicosMes += 1
+                receitaMesSelecionado += servico.valor
             }
-            if (mesmoDia) {
-                if (servico.concluido) recebidoHoje += servico.valor else previstoHoje += servico.valor
+
+            if (naSemanaAtual) {
+                totalServicosSemana += 1
+                receitaSemanaAtual += servico.valor
             }
         }
 
         return ResumoFinanceiro(
-            recebidoHoje = recebidoHoje,
-            previstoHoje = previstoHoje,
-            recebidoMes = recebidoMes,
-            previstoMes = previstoMes
+            receitaSemanaAtual = receitaSemanaAtual,
+            receitaMesSelecionado = receitaMesSelecionado,
+            totalServicosSemana = totalServicosSemana,
+            totalServicosMes = totalServicosMes
         )
     }
 
@@ -103,7 +120,7 @@ class ServicoRepository(
         dataHora: LocalDateTime,
         valor: Double,
         concluido: Boolean,
-        origem: String
+        origem: OrigemCadastro = OrigemCadastro.TEXTO
     ): Result<String> = runCatching {
         val zone = ZoneId.systemDefault()
         val instantExecucao = dataHora.atZone(zone).toInstant()
@@ -117,8 +134,6 @@ class ServicoRepository(
             getServicosCollection(uid).document(idExistente)
         }
 
-        val origemNormalizada = if (origem.uppercase() == "VOZ") "VOZ" else "TEXTO"
-
         if (idExistente.isNullOrBlank()) {
             val dados = hashMapOf(
                 "userId" to uid,
@@ -126,7 +141,7 @@ class ServicoRepository(
                 "dataExecucao" to timestampExecucao,
                 "valor" to valor,
                 "concluido" to concluido,
-                "origemCadastro" to origemNormalizada,
+                "origemCadastro" to origem.name,
                 "expiraEm" to timestampExpira,
                 "createdAt" to agora,
                 "updatedAt" to agora
@@ -138,7 +153,7 @@ class ServicoRepository(
                 "dataExecucao" to timestampExecucao,
                 "valor" to valor,
                 "concluido" to concluido,
-                "origemCadastro" to origemNormalizada,
+                "origemCadastro" to origem.name,
                 "expiraEm" to timestampExpira,
                 "updatedAt" to agora
             )
