@@ -212,7 +212,7 @@ class GeminiAudioParser(
 
     private fun enviarRequisicaoGemini(apiKey: String, jsonBody: String): String {
         val endpoint =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey"
         val url = URL(endpoint)
         val connection = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
