@@ -3,17 +3,17 @@ package br.com.agendapro.data.ai
 import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
+import android.util.Base64
 import br.com.agendapro.BuildConfig
 import br.com.agendapro.data.model.ConfiancaExtracao
 import br.com.agendapro.data.model.ExtracaoVozResultado
-import com.google.ai.client.generativeai.GenerativeModel
-import com.google.ai.client.generativeai.type.Schema
-import com.google.ai.client.generativeai.type.content
-import com.google.ai.client.generativeai.type.generationConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -25,44 +25,6 @@ class GeminiAudioParser(
 ) {
     private var mediaRecorder: MediaRecorder? = null
     private var arquivoAudioAtual: File? = null
-
-    private val schemaResposta = Schema.obj(
-        name = "servico_agendado",
-        description = "Dados estruturados extraídos do comando de voz do trabalhador autônomo",
-        Schema.str(
-            name = "titulo",
-            description = "Descrição objetiva e clara do serviço a ser prestado"
-        ),
-        Schema.str(
-            name = "dataHoraISO",
-            description = "Data e hora exatas do agendamento no formato YYYY-MM-DDTHH:mm:ss"
-        ),
-        Schema.double(
-            name = "valor",
-            description = "Valor monetário do serviço em reais (0.0 se não mencionado)"
-        ),
-        Schema.bool(
-            name = "horarioInferido",
-            description = "true se o horário não foi dito explicitamente e precisou ser inferido; false se foi informado"
-        ),
-        Schema.enum(
-            name = "confiancaExtracao",
-            description = "Nível de confiança da extração com base na clareza do áudio",
-            values = listOf("ALTA", "MEDIA", "BAIXA")
-        )
-    )
-
-    private val modeloGemini by lazy {
-        GenerativeModel(
-            modelName = "gemini-2.5-flash",
-            apiKey = apiKey,
-            generationConfig = generationConfig {
-                temperature = 0.1f
-                responseMimeType = "application/json"
-                responseSchema = schemaResposta
-            }
-        )
-    }
 
     fun iniciarGravacao(): File {
         liberarGravadorSemSalvar()
@@ -102,7 +64,6 @@ class GeminiAudioParser(
             recorder.stop()
             arquivo
         } catch (_: RuntimeException) {
-            // Ocorre se o usuário soltou o botão rápido demais (< ~300ms)
             arquivo?.delete()
             null
         } finally {
@@ -131,9 +92,10 @@ class GeminiAudioParser(
 
     suspend fun extrairServicoDoAudio(arquivoAudio: File): ExtracaoVozResultado =
         withContext(Dispatchers.IO) {
-            if (apiKey.isBlank()) {
+            val chaveLimpa = apiKey.trim()
+            if (chaveLimpa.isBlank()) {
                 throw IllegalStateException(
-                    "Chave GEMINI_API_KEY não configurada em local.properties."
+                    "Chave GEMINI_API_KEY não configurada."
                 )
             }
 
@@ -142,6 +104,8 @@ class GeminiAudioParser(
                 if (bytesAudio.isEmpty()) {
                     throw IllegalArgumentException("Áudio gravado está vazio.")
                 }
+
+                val audioBase64 = Base64.encodeToString(bytesAudio, Base64.NO_WRAP)
 
                 val agora = ZonedDateTime.now()
                 val localePtBr = Locale("pt", "BR")
@@ -167,20 +131,151 @@ class GeminiAudioParser(
                     4. Classifique confiancaExtracao como ALTA, MEDIA ou BAIXA conforme a clareza da fala e completude dos dados.
                 """.trimIndent()
 
-                val inputContent = content {
-                    blob("audio/mp4", bytesAudio)
-                    text(promptTemporal)
-                }
+                val payloadJson = construirPayloadRest(promptTemporal, audioBase64)
+                val respostaBruta = enviarRequisicaoGemini(chaveLimpa, payloadJson)
+                val textoJsonModelo = extrairTextoDaRespostaRest(respostaBruta)
 
-                val response = modeloGemini.generateContent(inputContent)
-                val jsonText = response.text
-                    ?: throw IllegalStateException("O modelo Gemini não retornou resposta.")
-
-                parseRespostaJson(jsonText)
+                parseRespostaJson(textoJsonModelo)
             } finally {
                 arquivoAudio.delete()
             }
         }
+
+    private fun construirPayloadRest(prompt: String, audioBase64: String): String {
+        val inlineData = JSONObject().apply {
+            put("mime_type", "audio/mp4")
+            put("data", audioBase64)
+        }
+
+        val partAudio = JSONObject().apply {
+            put("inline_data", inlineData)
+        }
+
+        val partTexto = JSONObject().apply {
+            put("text", prompt)
+        }
+
+        val contentObj = JSONObject().apply {
+            put("parts", JSONArray().apply {
+                put(partAudio)
+                put(partTexto)
+            })
+        }
+
+        val schemaProperties = JSONObject().apply {
+            put("titulo", JSONObject().apply {
+                put("type", "STRING")
+                put("description", "Descrição objetiva e clara do serviço a ser prestado")
+            })
+            put("dataHoraISO", JSONObject().apply {
+                put("type", "STRING")
+                put("description", "Data e hora exatas do agendamento no formato YYYY-MM-DDTHH:mm:ss")
+            })
+            put("valor", JSONObject().apply {
+                put("type", "NUMBER")
+                put("description", "Valor monetário do serviço em reais (0.0 se não mencionado)")
+            })
+            put("horarioInferido", JSONObject().apply {
+                put("type", "BOOLEAN")
+                put("description", "true se o horário não foi dito explicitamente; false se foi informado")
+            })
+            put("confiancaExtracao", JSONObject().apply {
+                put("type", "STRING")
+                put("enum", JSONArray(listOf("ALTA", "MEDIA", "BAIXA")))
+                put("description", "Nível de confiança da extração com base na clareza do áudio")
+            })
+        }
+
+        val responseSchema = JSONObject().apply {
+            put("type", "OBJECT")
+            put("properties", schemaProperties)
+            put("required", JSONArray(listOf(
+                "titulo",
+                "dataHoraISO",
+                "valor",
+                "horarioInferido",
+                "confiancaExtracao"
+            )))
+        }
+
+        val generationConfig = JSONObject().apply {
+            put("temperature", 0.1)
+            put("response_mime_type", "application/json")
+            put("response_schema", responseSchema)
+        }
+
+        return JSONObject().apply {
+            put("contents", JSONArray().put(contentObj))
+            put("generationConfig", generationConfig)
+        }.toString()
+    }
+
+    private fun enviarRequisicaoGemini(apiKey: String, jsonBody: String): String {
+        val endpoint =
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+        val url = URL(endpoint)
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            connectTimeout = 25_000
+            readTimeout = 45_000
+            doOutput = true
+        }
+
+        return try {
+            connection.outputStream.use { os ->
+                os.write(jsonBody.toByteArray(Charsets.UTF_8))
+            }
+
+            val statusCode = connection.responseCode
+            val stream = if (statusCode in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+
+            val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+
+            if (statusCode !in 200..299) {
+                val mensagemErro = runCatching {
+                    JSONObject(responseText)
+                        .optJSONObject("error")
+                        ?.optString("message")
+                        ?.takeIf { it.isNotBlank() }
+                }.getOrNull() ?: responseText.ifBlank { "Erro HTTP $statusCode" }
+
+                throw IllegalStateException("Erro Gemini ($statusCode):$mensagemErro")
+            }
+
+            responseText
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun extrairTextoDaRespostaRest(respostaBruta: String): String {
+        val root = JSONObject(respostaBruta)
+        val candidates = root.optJSONArray("candidates")
+            ?: throw IllegalStateException("Resposta da API sem candidatos.")
+
+        if (candidates.length() == 0) {
+            throw IllegalStateException("Nenhum resultado retornado pelo modelo.")
+        }
+
+        val parts = candidates.getJSONObject(0)
+            .optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?: throw IllegalStateException("Conteúdo vazio na resposta do modelo.")
+
+        for (i in 0 until parts.length()) {
+            val texto = parts.getJSONObject(i).optString("text", "")
+            if (texto.isNotBlank()) {
+                return texto
+            }
+        }
+
+        throw IllegalStateException("O modelo Gemini não retornou texto estruturado.")
+    }
 
     private fun parseRespostaJson(jsonRaw: String): ExtracaoVozResultado {
         val jsonLimpo = jsonRaw
