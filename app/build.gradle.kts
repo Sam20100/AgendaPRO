@@ -14,7 +14,6 @@ val localProperties = Properties().apply {
     }
 }
 
-// Lê o número sequencial de execução do GitHub Actions (com fallback 1 para builds locais)
 val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
 android {
@@ -25,7 +24,7 @@ android {
         applicationId = "br.com.agendapro"
         minSdk = 26
         targetSdk = 35
-        versionCode = ciRunNumber
+        versionCode = maxOf(ciRunNumber, 8)
         versionName = "1.0.8"
 
         buildConfigField(
@@ -35,8 +34,30 @@ android {
         )
     }
 
+    signingConfigs {
+        create("release") {
+            val ksFile = rootProject.file("app/agendapro-release.jks")
+            if (ksFile.exists()) {
+                storeFile = ksFile
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("KEY_ALIAS") ?: "agendapro"
+                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            val ksFile = rootProject.file("app/agendapro-release.jks")
+            if (ksFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
+            val ksFile = rootProject.file("app/agendapro-release.jks")
+            if (ksFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
