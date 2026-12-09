@@ -1,122 +1,128 @@
 package br.com.agendapro.data.calendar
 
-import android.app.Activity
+import android.Manifest
+import android.content.ContentUris
 import android.content.Context
-import android.content.Intent
-import androidx.activity.result.IntentSenderRequest
+import android.content.pm.PackageManager
+import android.provider.CalendarContract
+import androidx.core.content.ContextCompat
 import br.com.agendapro.data.model.EventoCalendarioExterno
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.AuthorizationResult
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
-import com.google.api.client.http.HttpRequestInitializer
-import com.google.api.client.http.javanet.NetHttpTransport
-import com.google.api.client.json.gson.GsonFactory
-import com.google.api.client.util.DateTime
-import com.google.api.services.calendar.Calendar
-import com.google.api.services.calendar.CalendarScopes
-import com.google.api.services.calendar.model.Event
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.ZoneId
-
-sealed interface ResultadoAutorizacaoCalendario {
-    data class Autorizado(val accessToken: String) : ResultadoAutorizacaoCalendario
-    data class PrecisaConsentimento(val intentSenderRequest: IntentSenderRequest) :
-        ResultadoAutorizacaoCalendario
-}
+import java.time.ZoneOffset
 
 class GoogleCalendarSync(private val context: Context) {
 
-    companion object {
-        // Escopo estritamente de leitura conforme especificação
-        private const val ESCOPO_LEITURA = CalendarScopes.CALENDAR_READONLY
-        private const val CALENDARIO_FERIADOS_BR =
-            "pt.brazilian#holiday@group.v.calendar.google.com"
+    fun temPermissaoLeitura(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CALENDAR
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     /**
-     * Solicita autorização OAuth 2.0 com escopo estritamente calendar.readonly.
-     * Executado apenas sob demanda enquanto o aplicativo está aberto.
+     * Consulta eventos e feriados diretamente do Calendar Provider nativo do sistema Android.
+     * Funciona 100% offline e sem dependência de OAuth/Google Cloud API.
      */
-    suspend fun verificarOuSolicitarAutorizacao(): ResultadoAutorizacaoCalendario {
-        val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(ESCOPO_LEITURA)))
-            .build()
-
-        val result = Identity.getAuthorizationClient(context)
-            .authorize(request)
-            .await()
-
-        return if (result.hasResolution()) {
-            val pendingIntent = result.pendingIntent
-                ?: throw IllegalStateException("PendingIntent de autorização ausente.")
-            ResultadoAutorizacaoCalendario.PrecisaConsentimento(
-                IntentSenderRequest.Builder(pendingIntent.intentSender).build()
-            )
-        } else {
-            val token = result.accessToken
-                ?: throw IllegalStateException("Token de acesso do Google Calendar indisponível.")
-            ResultadoAutorizacaoCalendario.Autorizado(token)
-        }
-    }
-
-    fun extrairTokenDoResultado(resultCode: Int, data: Intent?): String? {
-        if (resultCode != Activity.RESULT_OK || data == null) return null
-        val authResult: AuthorizationResult = Identity.getAuthorizationClient(context)
-            .getAuthorizationResultFromIntent(data)
-        return authResult.accessToken
-    }
-
-    /**
-     * Consulta eventos da agenda principal e feriados nacionais no mês selecionado.
-     * Nenhuma operação de escrita é realizada.
-     */
-    suspend fun consultarEventosEFeriadosDoMes(
-        accessToken: String,
+    suspend fun consultarEventosDoMesLocal(
         mes: YearMonth
     ): List<EventoCalendarioExterno> = withContext(Dispatchers.IO) {
-        val service = criarClienteCalendar(accessToken)
+        if (!temPermissaoLeitura()) {
+            return@withContext emptyList()
+        }
+
         val zone = ZoneId.systemDefault()
+        val inicioMesMillis = mes.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val fimMesMillis = mes.atEndOfMonth().atTime(23, 59, 59).atZone(zone).toInstant().toEpochMilli()
 
-        val inicioMes = mes.atDay(1).atStartOfDay(zone).toInstant()
-        val fimMes = mes.atEndOfMonth().atTime(23, 59, 59).atZone(zone).toInstant()
+        val uriBuilder = CalendarContract.Instances.CONTENT_URI.buildUpon()
+        ContentUris.appendId(uriBuilder, inicioMesMillis)
+        ContentUris.appendId(uriBuilder, fimMesMillis)
 
-        val timeMin = DateTime(inicioMes.toEpochMilli())
-        val timeMax = DateTime(fimMes.toEpochMilli())
+        val projecao = arrayOf(
+            CalendarContract.Instances.EVENT_ID,
+            CalendarContract.Instances.TITLE,
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END,
+            CalendarContract.Instances.ALL_DAY,
+            CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
+            CalendarContract.Instances.ACCOUNT_NAME
+        )
 
-        val eventosPrimarios = runCatching {
-            service.events().list("primary")
-                .setTimeMin(timeMin)
-                .setTimeMax(timeMax)
-                .setSingleEvents(true)
-                .setOrderBy("startTime")
-                .execute()
-                .items
-                .orEmpty()
-        }.getOrDefault(emptyList())
+        val selecao = "${CalendarContract.Instances.VISIBLE} = 1"
+        val eventos = mutableListOf<EventoCalendarioExterno>()
 
-        val feriados = runCatching {
-            service.events().list(CALENDARIO_FERIADOS_BR)
-                .setTimeMin(timeMin)
-                .setTimeMax(timeMax)
-                .setSingleEvents(true)
-                .setOrderBy("startTime")
-                .execute()
-                .items
-                .orEmpty()
-        }.getOrDefault(emptyList())
+        runCatching {
+            context.contentResolver.query(
+                uriBuilder.build(),
+                projecao,
+                selecao,
+                null,
+                "${CalendarContract.Instances.BEGIN} ASC"
+            )?.use { cursor ->
+                val idxEventId = cursor.getColumnIndexOrThrow(CalendarContract.Instances.EVENT_ID)
+                val idxTitle = cursor.getColumnIndexOrThrow(CalendarContract.Instances.TITLE)
+                val idxBegin = cursor.getColumnIndexOrThrow(CalendarContract.Instances.BEGIN)
+                val idxEnd = cursor.getColumnIndexOrThrow(CalendarContract.Instances.END)
+                val idxAllDay = cursor.getColumnIndexOrThrow(CalendarContract.Instances.ALL_DAY)
+                val idxCalName = cursor.getColumnIndexOrThrow(CalendarContract.Instances.CALENDAR_DISPLAY_NAME)
+                val idxAccount = cursor.getColumnIndexOrThrow(CalendarContract.Instances.ACCOUNT_NAME)
 
-        val convertidosPrimarios = eventosPrimarios.mapNotNull { converterEvento(it, ehFeriado = false) }
-        val convertidosFeriados = feriados.mapNotNull { converterEvento(it, ehFeriado = true) }
+                while (cursor.moveToNext()) {
+                    val eventId = cursor.getLong(idxEventId)
+                    val beginMillis = cursor.getLong(idxBegin)
+                    val endMillis = cursor.getLong(idxEnd)
+                    val diaInteiro = cursor.getInt(idxAllDay) == 1
+                    val nomeCalendario = cursor.getString(idxCalName).orEmpty()
+                    val conta = cursor.getString(idxAccount).orEmpty()
 
-        (convertidosPrimarios + convertidosFeriados).sortedBy { it.inicio }
+                    val ehFeriado = nomeCalendario.contains("feriado", ignoreCase = true) ||
+                        nomeCalendario.contains("holiday", ignoreCase = true) ||
+                        conta.contains("holiday", ignoreCase = true)
+
+                    val titulo = cursor.getString(idxTitle)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: if (ehFeriado) "Feriado" else "Compromisso"
+
+                    val (inicio, fim) = if (diaInteiro) {
+                        // Eventos de dia inteiro são armazenados em UTC pelo Android CalendarProvider
+                        val dataUtc = Instant.ofEpochMilli(beginMillis)
+                            .atZone(ZoneOffset.UTC)
+                            .toLocalDate()
+                        dataUtc.atStartOfDay() to dataUtc.atTime(23, 59)
+                    } else {
+                        Instant.ofEpochMilli(beginMillis).atZone(zone).toLocalDateTime() to
+                            Instant.ofEpochMilli(endMillis).atZone(zone).toLocalDateTime()
+                    }
+
+                    eventos.add(
+                        EventoCalendarioExterno(
+                            id = "${eventId}_$beginMillis",
+                            titulo = titulo,
+                            inicio = inicio,
+                            fim = fim,
+                            diaInteiro = diaInteiro,
+                            ehFeriado = ehFeriado
+                        )
+                    )
+                }
+            }
+        }
+
+        eventos.sortedBy { it.inicio }
     }
+
+    /**
+     * Mantido por compatibilidade caso alguma chamada antiga ainda passe accessToken.
+     */
+    suspend fun consultarEventosEFeriadosDoMes(
+        @Suppress("UNUSED_PARAMETER") accessToken: String = "",
+        mes: YearMonth
+    ): List<EventoCalendarioExterno> = consultarEventosDoMesLocal(mes)
 
     fun filtrarConflitosParaHorario(
         eventosExternos: List<EventoCalendarioExterno>,
@@ -133,61 +139,5 @@ class GoogleCalendarSync(private val context: Context) {
                 dataHoraDesejada.isBefore(evento.fim) && fimDesejado.isAfter(evento.inicio)
             }
         }
-    }
-
-    private fun criarClienteCalendar(accessToken: String): Calendar {
-        val initializer = HttpRequestInitializer { request ->
-            request.headers.authorization = "Bearer $accessToken"
-            request.connectTimeout = 15_000
-            request.readTimeout = 15_000
-        }
-
-        return Calendar.Builder(
-            NetHttpTransport(),
-            GsonFactory.getDefaultInstance(),
-            initializer
-        )
-            .setApplicationName("AgendaPro")
-            .build()
-    }
-
-    private fun converterEvento(
-        event: Event,
-        ehFeriado: Boolean
-    ): EventoCalendarioExterno? {
-        val zone = ZoneId.systemDefault()
-        val id = event.id ?: return null
-        val titulo = event.summary ?: if (ehFeriado) "Feriado" else "Compromisso"
-
-        val startDateTime = event.start?.dateTime
-        val endDateTime = event.end?.dateTime
-        if (startDateTime != null && endDateTime != null) {
-            val inicio = Instant.ofEpochMilli(startDateTime.value)
-                .atZone(zone)
-                .toLocalDateTime()
-            val fim = Instant.ofEpochMilli(endDateTime.value)
-                .atZone(zone)
-                .toLocalDateTime()
-
-            return EventoCalendarioExterno(
-                id = id,
-                titulo = titulo,
-                inicio = inicio,
-                fim = fim,
-                diaInteiro = false,
-                ehFeriado = ehFeriado
-            )
-        }
-
-        val startDate = event.start?.date?.toStringRfc3339() ?: return null
-        val data = LocalDate.parse(startDate)
-        return EventoCalendarioExterno(
-            id = id,
-            titulo = titulo,
-            inicio = data.atStartOfDay(),
-            fim = data.atTime(23, 59),
-            diaInteiro = true,
-            ehFeriado = ehFeriado
-        )
     }
 }
