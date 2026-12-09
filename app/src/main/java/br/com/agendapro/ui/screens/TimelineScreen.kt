@@ -85,29 +85,27 @@ fun TimelineScreen(
     val dataSelecionada = uiState.dataSelecionada
     val hoje = remember { LocalDate.now() }
 
-    // Janela contínua de 365 dias (180 dias para trás até 185 dias para frente) para deslizar livremente
+    // Janela contínua de 365 dias (-180 dias até +185 dias)
     val listaDias = remember(hoje) {
         (-180L..185L).map { hoje.plusDays(it) }
     }
 
     val indiceInicial = remember(listaDias, dataSelecionada) {
         val idx = listaDias.indexOf(dataSelecionada)
-        if (idx >= 0) (idx - 3).coerceAtLeast(0) else 177
+        if (idx >= 0) (idx - 2).coerceAtLeast(0) else 178
     }
 
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = indiceInicial)
     val coroutineScope = rememberCoroutineScope()
 
-    // Centraliza automaticamente quando a data selecionada muda
     LaunchedEffect(dataSelecionada) {
         val idx = listaDias.indexOf(dataSelecionada)
-        if (idx >= 0) {
+        if (idx >= 0 && !listState.isScrollInProgress) {
             val destino = (idx - 2).coerceAtLeast(0)
             listState.animateScrollToItem(destino)
         }
     }
 
-    // Atualiza o título do mês dinamicamente conforme o usuário arrasta a faixa com o dedo
     val mesVisivelNoTopo by remember {
         derivedStateOf {
             val indiceCentro = (listState.firstVisibleItemIndex + 2)
@@ -145,10 +143,12 @@ fun TimelineScreen(
         item {
             BentoCard(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(14.dp)
+                contentPadding = PaddingValues(vertical = 14.dp, horizontal = 10.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -162,7 +162,7 @@ fun TimelineScreen(
                     ) {
                         Icon(
                             Icons.Default.ChevronLeft,
-                            contentDescription = "Rolar para trás",
+                            contentDescription = "Rolar semana para trás",
                             tint = BentoWhite
                         )
                     }
@@ -184,7 +184,7 @@ fun TimelineScreen(
                     ) {
                         Icon(
                             Icons.Default.ChevronRight,
-                            contentDescription = "Rolar para frente",
+                            contentDescription = "Rolar semana para frente",
                             tint = BentoWhite
                         )
                     }
@@ -195,6 +195,7 @@ fun TimelineScreen(
                 LazyRow(
                     state = listState,
                     modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(
@@ -210,7 +211,7 @@ fun TimelineScreen(
 
                         Column(
                             modifier = Modifier
-                                .width(46.dp)
+                                .width(48.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(
                                     when {
