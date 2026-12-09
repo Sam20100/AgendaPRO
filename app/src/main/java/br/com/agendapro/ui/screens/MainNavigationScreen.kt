@@ -85,15 +85,15 @@ fun MainNavigationScreen(viewModel: AgendaViewModel) {
         contract = ActivityResultContracts.RequestPermission()
     ) { }
 
-    val googleConsentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        viewModel.processarRetornoConsentimentoCalendar(result.resultCode, result.data)
+    val permissaoCalendarioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { concedida ->
+        viewModel.processarRetornoPermissaoCalendar(concedida)
     }
 
-    LaunchedEffect(uiState.pedidoConsentimentoCalendar) {
-        uiState.pedidoConsentimentoCalendar?.let { request ->
-            googleConsentLauncher.launch(request)
+    LaunchedEffect(uiState.pedirPermissaoCalendario) {
+        if (uiState.pedirPermissaoCalendario) {
+            permissaoCalendarioLauncher.launch(Manifest.permission.READ_CALENDAR)
         }
     }
 
@@ -167,7 +167,7 @@ fun MainNavigationScreen(viewModel: AgendaViewModel) {
                             } else {
                                 Icon(
                                     imageVector = Icons.Default.Sync,
-                                    contentDescription = "Sincronizar Google Calendar (Somente Leitura)",
+                                    contentDescription = "Sincronizar Calendário do Sistema (Somente Leitura)",
                                     tint = corConteudo,
                                     modifier = Modifier.size(15.dp)
                                 )
