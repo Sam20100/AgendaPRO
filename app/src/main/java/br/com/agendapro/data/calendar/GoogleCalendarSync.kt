@@ -50,7 +50,7 @@ class GoogleCalendarSync(private val context: Context) {
             CalendarContract.Instances.END,
             CalendarContract.Instances.ALL_DAY,
             CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
-            CalendarContract.Instances.ACCOUNT_NAME
+            CalendarContract.Instances.OWNER_ACCOUNT
         )
 
         val selecao = "${CalendarContract.Instances.VISIBLE} = 1"
@@ -70,7 +70,7 @@ class GoogleCalendarSync(private val context: Context) {
                 val idxEnd = cursor.getColumnIndexOrThrow(CalendarContract.Instances.END)
                 val idxAllDay = cursor.getColumnIndexOrThrow(CalendarContract.Instances.ALL_DAY)
                 val idxCalName = cursor.getColumnIndexOrThrow(CalendarContract.Instances.CALENDAR_DISPLAY_NAME)
-                val idxAccount = cursor.getColumnIndexOrThrow(CalendarContract.Instances.ACCOUNT_NAME)
+                val idxOwner = cursor.getColumnIndexOrThrow(CalendarContract.Instances.OWNER_ACCOUNT)
 
                 while (cursor.moveToNext()) {
                     val eventId = cursor.getLong(idxEventId)
@@ -78,18 +78,17 @@ class GoogleCalendarSync(private val context: Context) {
                     val endMillis = cursor.getLong(idxEnd)
                     val diaInteiro = cursor.getInt(idxAllDay) == 1
                     val nomeCalendario = cursor.getString(idxCalName).orEmpty()
-                    val conta = cursor.getString(idxAccount).orEmpty()
+                    val ownerAccount = cursor.getString(idxOwner).orEmpty()
 
                     val ehFeriado = nomeCalendario.contains("feriado", ignoreCase = true) ||
                         nomeCalendario.contains("holiday", ignoreCase = true) ||
-                        conta.contains("holiday", ignoreCase = true)
+                        ownerAccount.contains("holiday", ignoreCase = true)
 
                     val titulo = cursor.getString(idxTitle)
                         ?.takeIf { it.isNotBlank() }
                         ?: if (ehFeriado) "Feriado" else "Compromisso"
 
                     val (inicio, fim) = if (diaInteiro) {
-                        // Eventos de dia inteiro são armazenados em UTC pelo Android CalendarProvider
                         val dataUtc = Instant.ofEpochMilli(beginMillis)
                             .atZone(ZoneOffset.UTC)
                             .toLocalDate()
@@ -116,9 +115,6 @@ class GoogleCalendarSync(private val context: Context) {
         eventos.sortedBy { it.inicio }
     }
 
-    /**
-     * Mantido por compatibilidade caso alguma chamada antiga ainda passe accessToken.
-     */
     suspend fun consultarEventosEFeriadosDoMes(
         @Suppress("UNUSED_PARAMETER") accessToken: String = "",
         mes: YearMonth
