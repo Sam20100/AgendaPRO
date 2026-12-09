@@ -518,4 +518,132 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 repository.alternarConclusao(uid, servico.id, !servico.concluido)
             }.onFailure { erro ->
                 _uiState.update {
-                    it.copy(mensagemFeedback = "Erro ao atualizar status: ${erro
+                    it.copy(mensagemFeedback = "Erro ao atualizar status: ${erro.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun excluirServico(servico: Servico) {
+        val uid = uidAtual ?: return
+        viewModelScope.launch {
+            runCatching {
+                repository.excluirServico(uid, servico.id)
+            }.onSuccess {
+                _uiState.update { it.copy(mensagemFeedback = "Serviço removido.") }
+            }.onFailure { erro ->
+                _uiState.update {
+                    it.copy(mensagemFeedback = "Erro ao excluir serviço: ${erro.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    // --- Notas Rápidas (Offline-First Firestore) ---
+
+    fun adicionarNota(texto: String) {
+        val uid = uidAtual ?: return
+        val textoLimpo = texto.trim()
+        if (textoLimpo.isEmpty()) return
+
+        viewModelScope.launch {
+            runCatching {
+                notaRepository.adicionarNota(uid, textoLimpo)
+            }.onFailure { erro ->
+                _uiState.update {
+                    it.copy(mensagemFeedback = "Erro ao salvar nota: ${erro.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun excluirNota(id: String) {
+        val uid = uidAtual ?: return
+        viewModelScope.launch {
+            runCatching {
+                notaRepository.excluirNota(uid, id)
+            }.onFailure { erro ->
+                _uiState.update {
+                    it.copy(mensagemFeedback = "Erro ao excluir nota: ${erro.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    // --- Sincronização Nativa (Leitura) com o Calendário do Sistema Android ---
+
+    fun sincronizarGoogleCalendarSobDemanda() {
+        if (calendarSync.temPermissaoLeitura()) {
+            carregarEventosCalendarioLocal(_uiState.value.mesAtual, notificarSucesso = true)
+        } else {
+            _uiState.update { it.copy(pedirPermissaoCalendario = true) }
+        }
+    }
+
+    fun processarRetornoPermissaoCalendar(concedida: Boolean) {
+        _uiState.update { it.copy(pedirPermissaoCalendario = false) }
+        if (!concedida) {
+            _uiState.update {
+                it.copy(
+                    carregandoGoogleCalendar = false,
+                    mensagemFeedback = "Permissão de leitura do calendário não concedida."
+                )
+            }
+            return
+        }
+        carregarEventosCalendarioLocal(_uiState.value.mesAtual, notificarSucesso = true)
+    }
+
+    private fun carregarEventosCalendarioLocal(mes: YearMonth, notificarSucesso: Boolean) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(carregandoGoogleCalendar = true) }
+            try {
+                val eventos = calendarSync.consultarEventosDoMesLocal(mes)
+                _uiState.update { state ->
+                    val eventosDia = eventos.filter {
+                        it.inicio.toLocalDate() == state.dataSelecionada
+                    }
+                    val conflitosForm = if (state.formulario.aberto) {
+                        calendarSync.filtrarConflitosParaHorario(
+                            eventosExternos = eventos,
+                            dataHoraDesejada = LocalDateTime.of(
+                                state.formulario.data,
+                                state.formulario.hora
+                            )
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    state.copy(
+                        googleCalendarConectado = true,
+                        carregandoGoogleCalendar = false,
+                        eventosExternosDoMes = eventos,
+                        eventosExternosDoDia = eventosDia,
+                        conflitosFormulario = conflitosForm,
+                        mensagemFeedback = if (notificarSucesso) {
+                            "Calendário do sistema sincronizado (${eventos.size} evento(s))."
+                        } else {
+                            state.mensagemFeedback
+                        }
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        carregandoGoogleCalendar = false,
+                        mensagemFeedback = "Falha ao ler calendário local: ${e.localizedMessage}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun limparFeedback() {
+        _uiState.update { it.copy(mensagemFeedback = null) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        aoSairDoPrimeiroPlano()
+    }
+}
