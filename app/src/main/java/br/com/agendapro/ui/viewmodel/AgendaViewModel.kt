@@ -1,13 +1,10 @@
 package br.com.agendapro.ui.viewmodel
 
 import android.app.Application
-import android.content.Intent
-import androidx.activity.result.IntentSenderRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.agendapro.data.ai.GeminiAudioParser
 import br.com.agendapro.data.calendar.GoogleCalendarSync
-import br.com.agendapro.data.calendar.ResultadoAutorizacaoCalendario
 import br.com.agendapro.data.model.ConfiancaExtracao
 import br.com.agendapro.data.model.EventoCalendarioExterno
 import br.com.agendapro.data.model.NotaRapida
@@ -67,7 +64,7 @@ data class AgendaUiState(
     val eventosExternosDoMes: List<EventoCalendarioExterno> = emptyList(),
     val eventosExternosDoDia: List<EventoCalendarioExterno> = emptyList(),
     val conflitosFormulario: List<EventoCalendarioExterno> = emptyList(),
-    val pedidoConsentimentoCalendar: IntentSenderRequest? = null,
+    val pedirPermissaoCalendario: Boolean = false,
     val formulario: FormularioServicoState = FormularioServicoState(),
     val mensagemFeedback: String? = null
 )
@@ -85,7 +82,6 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
     private var uidAtual: String? = null
     private var observadorServicosJob: Job? = null
     private var observadorNotasJob: Job? = null
-    private var tokenGoogleCalendar: String? = null
 
     /**
      * Acionado estritamente no evento ON_RESUME.
@@ -102,6 +98,11 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
 
                 iniciarObservacaoFirestore(uid)
                 iniciarObservacaoNotas(uid)
+
+                // Se a permissão de calendário do sistema já estiver concedida, carrega silenciosamente
+                if (calendarSync.temPermissaoLeitura()) {
+                    carregarEventosCalendarioLocal(_uiState.value.mesAtual, notificarSucesso = false)
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -296,9 +297,8 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
 
-        val token = tokenGoogleCalendar
-        if (token != null) {
-            carregarEventosGoogleCalendar(token, novoMes)
+        if (calendarSync.temPermissaoLeitura()) {
+            carregarEventosCalendarioLocal(novoMes, notificarSucesso = false)
         }
     }
 
@@ -518,151 +518,4 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 repository.alternarConclusao(uid, servico.id, !servico.concluido)
             }.onFailure { erro ->
                 _uiState.update {
-                    it.copy(mensagemFeedback = "Erro ao atualizar status: ${erro.localizedMessage}")
-                }
-            }
-        }
-    }
-
-    fun excluirServico(servico: Servico) {
-        val uid = uidAtual ?: return
-        viewModelScope.launch {
-            runCatching {
-                repository.excluirServico(uid, servico.id)
-            }.onSuccess {
-                _uiState.update { it.copy(mensagemFeedback = "Serviço removido.") }
-            }.onFailure { erro ->
-                _uiState.update {
-                    it.copy(mensagemFeedback = "Erro ao excluir serviço: ${erro.localizedMessage}")
-                }
-            }
-        }
-    }
-
-    // --- Notas Rápidas (Offline-First Firestore) ---
-
-    fun adicionarNota(texto: String) {
-        val uid = uidAtual ?: return
-        val textoLimpo = texto.trim()
-        if (textoLimpo.isEmpty()) return
-
-        viewModelScope.launch {
-            runCatching {
-                notaRepository.adicionarNota(uid, textoLimpo)
-            }.onFailure { erro ->
-                _uiState.update {
-                    it.copy(mensagemFeedback = "Erro ao salvar nota: ${erro.localizedMessage}")
-                }
-            }
-        }
-    }
-
-    fun excluirNota(id: String) {
-        val uid = uidAtual ?: return
-        viewModelScope.launch {
-            runCatching {
-                notaRepository.excluirNota(uid, id)
-            }.onFailure { erro ->
-                _uiState.update {
-                    it.copy(mensagemFeedback = "Erro ao excluir nota: ${erro.localizedMessage}")
-                }
-            }
-        }
-    }
-
-    // --- Sincronização Restrita (Leitura) com Google Calendar ---
-
-    fun sincronizarGoogleCalendarSobDemanda() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(carregandoGoogleCalendar = true) }
-            try {
-                when (val auth = calendarSync.verificarOuSolicitarAutorizacao()) {
-                    is ResultadoAutorizacaoCalendario.Autorizado -> {
-                        tokenGoogleCalendar = auth.accessToken
-                        carregarEventosGoogleCalendar(auth.accessToken, _uiState.value.mesAtual)
-                    }
-                    is ResultadoAutorizacaoCalendario.PrecisaConsentimento -> {
-                        _uiState.update {
-                            it.copy(
-                                carregandoGoogleCalendar = false,
-                                pedidoConsentimentoCalendar = auth.intentSenderRequest
-                            )
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        carregandoGoogleCalendar = false,
-                        mensagemFeedback = "Google Calendar: ${e.localizedMessage}"
-                    )
-                }
-            }
-        }
-    }
-
-    fun processarRetornoConsentimentoCalendar(resultCode: Int, data: Intent?) {
-        _uiState.update { it.copy(pedidoConsentimentoCalendar = null) }
-        val token = calendarSync.extrairTokenDoResultado(resultCode, data)
-        if (token == null) {
-            _uiState.update {
-                it.copy(
-                    carregandoGoogleCalendar = false,
-                    mensagemFeedback = "Permissão de leitura do Google Calendar não concedida."
-                )
-            }
-            return
-        }
-        tokenGoogleCalendar = token
-        carregarEventosGoogleCalendar(token, _uiState.value.mesAtual)
-    }
-
-    private fun carregarEventosGoogleCalendar(accessToken: String, mes: YearMonth) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(carregandoGoogleCalendar = true) }
-            try {
-                val eventos = calendarSync.consultarEventosEFeriadosDoMes(accessToken, mes)
-                _uiState.update { state ->
-                    val eventosDia = eventos.filter {
-                        it.inicio.toLocalDate() == state.dataSelecionada
-                    }
-                    val conflitosForm = if (state.formulario.aberto) {
-                        calendarSync.filtrarConflitosParaHorario(
-                            eventosExternos = eventos,
-                            dataHoraDesejada = LocalDateTime.of(
-                                state.formulario.data,
-                                state.formulario.hora
-                            )
-                        )
-                    } else {
-                        emptyList()
-                    }
-                    state.copy(
-                        googleCalendarConectado = true,
-                        carregandoGoogleCalendar = false,
-                        eventosExternosDoMes = eventos,
-                        eventosExternosDoDia = eventosDia,
-                        conflitosFormulario = conflitosForm,
-                        mensagemFeedback = "Google Calendar verificado (somente leitura)."
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        carregandoGoogleCalendar = false,
-                        mensagemFeedback = "Falha ao ler Google Calendar: ${e.localizedMessage}"
-                    )
-                }
-            }
-        }
-    }
-
-    fun limparFeedback() {
-        _uiState.update { it.copy(mensagemFeedback = null) }
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        aoSairDoPrimeiroPlano()
-    }
-}
+                    it.copy(mensagemFeedback = "Erro ao atualizar status: ${erro
