@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -54,7 +53,8 @@ import java.util.Locale
 
 @Composable
 fun DotMatrixHeatmap(
-    todosServicos: List<Servico>,
+    densidadeTrimestral: Map<LocalDate, List<Servico>> = emptyMap(),
+    todosServicos: List<Servico> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val hoje = remember { LocalDate.now() }
@@ -62,8 +62,13 @@ fun DotMatrixHeatmap(
     var mesExibido by remember { mutableStateOf(YearMonth.from(hoje)) }
     var diaSelecionado by remember { mutableStateOf<LocalDate?>(null) }
 
-    val servicosPorDia = remember(todosServicos) {
-        todosServicos.groupBy { it.toLocalDateTime().toLocalDate() }
+    // Mescla ambas as fontes de forma segura para nunca faltar dado
+    val servicosPorDia = remember(densidadeTrimestral, todosServicos) {
+        if (todosServicos.isNotEmpty()) {
+            todosServicos.groupBy { it.toLocalDateTime().toLocalDate() }
+        } else {
+            densidadeTrimestral
+        }
     }
 
     val diasAtivosNoMes = remember(servicosPorDia, mesExibido) {
@@ -79,9 +84,9 @@ fun DotMatrixHeatmap(
         "$nomeMes ${mesExibido.year}"
     }
 
+    // Grade fixa de 6 semanas (42 células) para manter a altura do card sempre constante
     val celulasCalendario = remember(mesExibido) {
         val primeiroDia = mesExibido.atDay(1)
-        // Domingo = 0, Segunda = 1, ..., Sábado = 6
         val deslocamentoInicial = primeiroDia.dayOfWeek.value % 7
         val totalDiasMes = mesExibido.lengthOfMonth()
         val lista = mutableListOf<LocalDate?>()
@@ -90,7 +95,7 @@ fun DotMatrixHeatmap(
         for (dia in 1..totalDiasMes) {
             lista.add(mesExibido.atDay(dia))
         }
-        while (lista.size % 7 != 0) {
+        while (lista.size < 42) {
             lista.add(null)
         }
         lista.chunked(7)
@@ -101,7 +106,6 @@ fun DotMatrixHeatmap(
     val formatoData = remember { DateTimeFormatter.ofPattern("dd/MM/yyyy") }
 
     BentoCard(modifier = modifier.fillMaxWidth()) {
-        // Cabeçalho com título do mês, setas e contador de dias ativos
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -113,7 +117,7 @@ fun DotMatrixHeatmap(
                         mesExibido = mesExibido.minusMonths(1)
                         diaSelecionado = null
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ChevronLeft,
@@ -134,7 +138,7 @@ fun DotMatrixHeatmap(
                         mesExibido = mesExibido.plusMonths(1)
                         diaSelecionado = null
                     },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ChevronRight,
@@ -156,9 +160,8 @@ fun DotMatrixHeatmap(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
-        // Cabeçalho dos dias da semana (D S T Q Q S S)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -174,9 +177,8 @@ fun DotMatrixHeatmap(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
-        // Grade mensal tradicional
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             celulasCalendario.forEach { semana ->
                 Row(
@@ -188,7 +190,7 @@ fun DotMatrixHeatmap(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .aspectRatio(1f)
+                                    .height(34.dp)
                             )
                         } else {
                             val servicosDia = servicosPorDia[data].orEmpty()
@@ -218,10 +220,10 @@ fun DotMatrixHeatmap(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(corFundo)
-                                    .border(1.dp, corBorda, RoundedCornerShape(12.dp))
+                                    .border(1.dp, corBorda, RoundedCornerShape(10.dp))
                                     .clickable {
                                         diaSelecionado = if (diaSelecionado == data) null else data
                                     },
@@ -259,7 +261,6 @@ fun DotMatrixHeatmap(
             }
         }
 
-        // Cartão de detalhes ao tocar em um dia
         AnimatedVisibility(visible = diaSelecionado != null) {
             val data = diaSelecionado
             if (data != null) {
@@ -273,7 +274,7 @@ fun DotMatrixHeatmap(
                     "$titulos$restante"
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = BentoBackgroundOled,
@@ -309,7 +310,7 @@ fun DotMatrixHeatmap(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = "Toque em uma data para visualizar o resumo do dia",
             style = MaterialTheme.typography.labelSmall,
