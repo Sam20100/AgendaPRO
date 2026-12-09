@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,10 +36,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,13 +62,12 @@ import br.com.agendapro.ui.theme.BentoWhite
 import br.com.agendapro.ui.theme.TabularBodyStyle
 import br.com.agendapro.ui.theme.TabularLabelStyle
 import br.com.agendapro.ui.viewmodel.AgendaUiState
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
-import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 @Composable
@@ -77,20 +83,49 @@ fun TimelineScreen(
 ) {
     val localePt = remember { Locale("pt", "BR") }
     val dataSelecionada = uiState.dataSelecionada
-    val inicioSemana = remember(dataSelecionada) {
-        dataSelecionada.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+    val hoje = remember { LocalDate.now() }
+
+    // Janela contínua de 365 dias (180 dias para trás até 185 dias para frente) para deslizar livremente
+    val listaDias = remember(hoje) {
+        (-180L..185L).map { hoje.plusDays(it) }
     }
-    val diasSemana = remember(inicioSemana) {
-        (0..6).map { inicioSemana.plusDays(it.toLong()) }
+
+    val indiceInicial = remember(listaDias, dataSelecionada) {
+        val idx = listaDias.indexOf(dataSelecionada)
+        if (idx >= 0) (idx - 3).coerceAtLeast(0) else 177
     }
+
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = indiceInicial)
+    val coroutineScope = rememberCoroutineScope()
+
+    // Centraliza automaticamente quando a data selecionada muda
+    LaunchedEffect(dataSelecionada) {
+        val idx = listaDias.indexOf(dataSelecionada)
+        if (idx >= 0) {
+            val destino = (idx - 2).coerceAtLeast(0)
+            listState.animateScrollToItem(destino)
+        }
+    }
+
+    // Atualiza o título do mês dinamicamente conforme o usuário arrasta a faixa com o dedo
+    val mesVisivelNoTopo by remember {
+        derivedStateOf {
+            val indiceCentro = (listState.firstVisibleItemIndex + 2)
+                .coerceIn(0, listaDias.lastIndex)
+            listaDias[indiceCentro]
+        }
+    }
+
+    val formatoMesAno = remember(mesVisivelNoTopo) {
+        val mes = mesVisivelNoTopo.month.getDisplayName(TextStyle.FULL, localePt)
+            .replaceFirstChar { it.uppercase() }
+        "$mes ${mesVisivelNoTopo.year}"
+    }
+
     val diasComServico = remember(uiState.todosServicos) {
         uiState.todosServicos.map { it.toLocalDateTime().toLocalDate() }.toSet()
     }
-    val formatoMesAno = remember(dataSelecionada) {
-        val mes = dataSelecionada.month.getDisplayName(TextStyle.FULL, localePt)
-            .replaceFirstChar { it.uppercase() }
-        "$mes ${dataSelecionada.year}"
-    }
+
     val formatoDiaCompleto = remember {
         DateTimeFormatter.ofPattern("dd 'de' MMMM", localePt)
     }
@@ -106,7 +141,7 @@ fun TimelineScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Seletor Horizontal Interativo de 7 Dias
+        // Seletor Horizontal Deslizável por Gesto (LazyRow)
         item {
             BentoCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -119,16 +154,15 @@ fun TimelineScreen(
                 ) {
                     IconButton(
                         onClick = {
-                            val novaData = dataSelecionada.minusWeeks(1)
-                            if (YearMonth.from(novaData) != uiState.mesAtual) {
-                                onAlterarMes(-1)
+                            val alvo = (listState.firstVisibleItemIndex - 7).coerceAtLeast(0)
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(alvo)
                             }
-                            onSelecionarData(novaData)
                         }
                     ) {
                         Icon(
                             Icons.Default.ChevronLeft,
-                            contentDescription = "Semana anterior",
+                            contentDescription = "Rolar para trás",
                             tint = BentoWhite
                         )
                     }
@@ -141,16 +175,16 @@ fun TimelineScreen(
 
                     IconButton(
                         onClick = {
-                            val novaData = dataSelecionada.plusWeeks(1)
-                            if (YearMonth.from(novaData) != uiState.mesAtual) {
-                                onAlterarMes(1)
+                            val alvo = (listState.firstVisibleItemIndex + 7)
+                                .coerceAtMost(listaDias.lastIndex)
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(alvo)
                             }
-                            onSelecionarData(novaData)
                         }
                     ) {
                         Icon(
                             Icons.Default.ChevronRight,
-                            contentDescription = "Próxima semana",
+                            contentDescription = "Rolar para frente",
                             tint = BentoWhite
                         )
                     }
@@ -158,12 +192,17 @@ fun TimelineScreen(
 
                 Spacer(Modifier.height(8.dp))
 
-                Row(
+                LazyRow(
+                    state = listState,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    diasSemana.forEach { dia ->
+                    items(
+                        items = listaDias,
+                        key = { it.toEpochDay() }
+                    ) { dia ->
                         val ativo = dia == dataSelecionada
+                        val ehHoje = dia == hoje
                         val temServico = diasComServico.contains(dia)
                         val letraDia = dia.dayOfWeek
                             .getDisplayName(TextStyle.NARROW, localePt)
@@ -171,15 +210,33 @@ fun TimelineScreen(
 
                         Column(
                             modifier = Modifier
-                                .weight(1f)
+                                .width(46.dp)
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(if (ativo) BentoWhite else BentoBackgroundOled)
+                                .background(
+                                    when {
+                                        ativo -> BentoWhite
+                                        ehHoje -> BentoSurfacePressed
+                                        else -> BentoBackgroundOled
+                                    }
+                                )
                                 .border(
                                     width = 1.dp,
-                                    color = if (ativo) BentoWhite else BentoBorderSubtle,
+                                    color = when {
+                                        ativo -> BentoWhite
+                                        ehHoje -> BentoWhite.copy(alpha = 0.55f)
+                                        else -> BentoBorderSubtle
+                                    },
                                     shape = RoundedCornerShape(18.dp)
                                 )
-                                .clickable { onSelecionarData(dia) }
+                                .clickable {
+                                    if (YearMonth.from(dia) != uiState.mesAtual) {
+                                        val diffMeses = YearMonth.from(dia).year * 12L +
+                                            YearMonth.from(dia).monthValue -
+                                            (uiState.mesAtual.year * 12L + uiState.mesAtual.monthValue)
+                                        onAlterarMes(diffMeses)
+                                    }
+                                    onSelecionarData(dia)
+                                }
                                 .padding(vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -205,7 +262,7 @@ fun TimelineScreen(
                                         when {
                                             temServico && ativo -> BentoBackgroundOled
                                             temServico -> BentoWhite
-                                            else -> androidx.compose.ui.graphics.Color.Transparent
+                                            else -> Color.Transparent
                                         }
                                     )
                             )
