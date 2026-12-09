@@ -14,6 +14,9 @@ val localProperties = Properties().apply {
     }
 }
 
+// Lê o número sequencial de execução do GitHub Actions (com fallback 1 para builds locais)
+val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "br.com.agendapro"
     compileSdk = 35
@@ -22,8 +25,8 @@ android {
         applicationId = "br.com.agendapro"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = ciRunNumber
+        versionName = "1.0.8"
 
         buildConfigField(
             "String",
@@ -90,10 +93,4 @@ dependencies {
 
     // Google AI SDK (Gemini Multimodal)
     implementation("com.google.ai.client.generativeai:generativeai:0.9.0")
-
-    // Google Play Services Auth (OAuth 2.0 AuthorizationClient) & Google Calendar API
-    implementation("com.google.android.gms:play-services-auth:21.2.0")
-    implementation("com.google.api-client:google-api-client-android:2.6.0")
-    implementation("com.google.apis:google-api-services-calendar:v3-rev20240705-2.0.0")
-    implementation("com.google.http-client:google-http-client-gson:1.44.2")
 }
