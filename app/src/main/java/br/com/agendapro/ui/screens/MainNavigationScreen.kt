@@ -4,15 +4,24 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.GridView
@@ -20,6 +29,8 @@ import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -79,7 +91,12 @@ fun MainNavigationScreen(viewModel: AgendaViewModel) {
     )
     var abaAtual by rememberSaveable { mutableStateOf(AbaNavegacao.DASHBOARD) }
     val context = LocalContext.current
+    val density = LocalDensity.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Monitora em tempo real se o teclado virtual subiu
+    val tecladoVisivel = WindowInsets.ime.getBottom(density) > 0
+    val exibirFab = !tecladoVisivel && !uiState.formulario.aberto
 
     val permissaoAudioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -114,6 +131,31 @@ fun MainNavigationScreen(viewModel: AgendaViewModel) {
                     contentColor = BentoWhite,
                     shape = RoundedCornerShape(16.dp)
                 )
+            }
+        },
+        floatingActionButton = {
+            AnimatedVisibility(
+                visible = exibirFab,
+                enter = fadeIn(animationSpec = tween(180)) + scaleIn(initialScale = 0.85f, animationSpec = tween(180)),
+                exit = fadeOut(animationSpec = tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(140))
+            ) {
+                FloatingActionButton(
+                    onClick = { viewModel.abrirFormularioNovoServico() },
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = BentoWhite,
+                    contentColor = BentoBackgroundOled,
+                    elevation = FloatingActionButtonDefaults.elevation(
+                        defaultElevation = 4.dp,
+                        pressedElevation = 8.dp
+                    ),
+                    modifier = Modifier.size(56.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Adicionar novo serviço",
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             }
         },
         topBar = {
