@@ -63,7 +63,7 @@ import java.net.URL
 import java.time.format.DateTimeFormatter
 
 // Substitua pelo seu usuário/repositório exato no GitHub (ex.: "samuelmarques/AgendaPRO")
-private const val GITHUB_REPO = "SEU_USUARIO/AgendaPRO"
+private const val GITHUB_REPO = "Sam20100/AgendaPRO"
 private val DialogSurfaceOled = Color(0xFF141414)
 
 private sealed interface EstadoAtualizacao {
