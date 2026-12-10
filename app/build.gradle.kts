@@ -25,7 +25,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = maxOf(ciRunNumber, 8)
-        versionName = "1.0.8"
+        versionName = "1.0.9"
 
         buildConfigField(
             "String",
