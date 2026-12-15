@@ -8,7 +8,7 @@ Aplicativo Android nativo desenvolvido em **Kotlin** e **Jetpack Compose** com f
 
 Acesse o documento completo com a arquitetura do sistema, tokens de design OLED, estrutura de diretórios e plano de expansão multiplataforma:
 
-👉 **[Abrir Documentação Técnica Completa (PDF)](docs/documentacao_tecnica_agendapro.pdf)**
+👉 **[Abrir Documentação Técnica Completa (PDF)](documentacao_tecnica_agendapro.pdf)**
 
 ---
 
