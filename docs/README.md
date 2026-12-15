@@ -1,1 +1,1 @@
-[Abrir Documentação Completa (PDF)](docs/documentacao_tecnica_agendapro.pdf)
+[Abrir Documentação Completa (PDF)](documentacao_tecnica_agendapro.pdf)
