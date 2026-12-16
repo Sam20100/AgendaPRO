@@ -14,6 +14,7 @@ import br.com.agendapro.data.model.Servico
 import br.com.agendapro.data.model.StatusServico
 import br.com.agendapro.data.repository.NotaRepository
 import br.com.agendapro.data.repository.ServicoRepository
+import br.com.agendapro.data.update.AppUpdateManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,6 +79,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
     private val notaRepository = NotaRepository()
     private val geminiParser = GeminiAudioParser(application.applicationContext)
     private val calendarSync = GoogleCalendarSync(application.applicationContext)
+    private val updateManager = AppUpdateManager(application.applicationContext)
 
     private val _uiState = MutableStateFlow(AgendaUiState())
     val uiState: StateFlow<AgendaUiState> = _uiState.asStateFlow()
@@ -86,13 +88,22 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
     private var observadorServicosJob: Job? = null
     private var observadorNotasJob: Job? = null
 
+    /**
+     * Acionado estritamente no evento ON_RESUME.
+     * Garante autenticação, executa limpeza em lote (90 dias), remove APKs obsoletos
+     * do cache interno e liga listeners em primeiro plano.
+     */
     fun aoEntrarEmPrimeiroPlano() {
         viewModelScope.launch {
             try {
                 val uid = repository.garantirUsuarioAutenticado()
                 uidAtual = uid
 
+                // Política de Expurgo: limpeza silenciosa em lote (> 90 dias)
                 repository.executarExpurgo90Dias(uid)
+
+                // Autolimpeza de instaladores APK antigos no diretório privado cacheDir/updates/
+                updateManager.limparApksObsoletos()
 
                 iniciarObservacaoFirestore(uid)
                 iniciarObservacaoNotas(uid)
@@ -102,165 +113,9 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(
-                        carregando = false,
-                        mensagemFeedback = "Erro ao iniciar dados locais/nuvem: ${e.localizedMessage}"
-                    )
-                }
-            }
-        }
-    }
+    // --- Triagem Diária (Janela Modal ao Abrir o App) ---
 
-    fun aoSairDoPrimeiroPlano() {
-        observadorServicosJob?.cancel()
-        observadorServicosJob = null
-        observadorNotasJob?.cancel()
-        observadorNotasJob = null
-
-        if (_uiState.value.formulario.gravandoAudio) {
-            geminiParser.cancelarGravacao()
-            _uiState.update { state ->
-                state.copy(
-                    formulario = state.formulario.copy(
-                        gravandoAudio = false,
-                        processandoIA = false
-                    )
-                )
-            }
-        }
-    }
-
-    private fun iniciarObservacaoFirestore(uid: String) {
-        observadorServicosJob?.cancel()
-        observadorServicosJob = viewModelScope.launch {
-            repository.observarServicos(uid)
-                .catch { erro ->
-                    _uiState.update {
-                        it.copy(
-                            carregando = false,
-                            mensagemFeedback = "Falha na sincronização Firestore: ${erro.localizedMessage}"
-                        )
-                    }
-                }
-                .collect { servicos ->
-                    atualizarEstadoComServicos(servicos)
-                }
-        }
-    }
-
-    private fun iniciarObservacaoNotas(uid: String) {
-        observadorNotasJob?.cancel()
-        observadorNotasJob = viewModelScope.launch {
-            notaRepository.observarNotas(uid)
-                .catch { erro ->
-                    _uiState.update {
-                        it.copy(
-                            mensagemFeedback = "Falha ao sincronizar notas: ${erro.localizedMessage}"
-                        )
-                    }
-                }
-                .collect { notas ->
-                    _uiState.update { it.copy(notasRapidas = notas) }
-                }
-        }
-    }
-
-    private fun atualizarEstadoComServicos(servicos: List<Servico>) {
-        val hoje = LocalDate.now()
-        val agora = LocalDateTime.now()
-        val inicioJanela90Dias = hoje.minusDays(89)
-
-        _uiState.update { state ->
-            val servicosDia = servicos.filter {
-                it.toLocalDateTime().toLocalDate() == state.dataSelecionada
-            }
-            val resumo = repository.calcularResumoFinanceiro(
-                servicos = servicos,
-                mesSelecionado = state.mesAtual,
-                hoje = hoje
-            )
-
-            val servicosHoje = servicos
-                .filter { it.toLocalDateTime().toLocalDate() == hoje }
-                .sortedBy { it.toLocalDateTime() }
-            val pendentesHojeLista = servicosHoje.filter { it.estaPendente }
-            val concluidosHoje = servicosHoje.count { it.estaRealizado }
-            val proximoHoje = pendentesHojeLista
-                .firstOrNull { !it.toLocalDateTime().isBefore(agora.minusMinutes(15)) }
-                ?: pendentesHojeLista.firstOrNull()
-
-            val densidade90Dias = servicos
-                .filter {
-                    val data = it.toLocalDateTime().toLocalDate()
-                    !data.isBefore(inicioJanela90Dias) && !data.isAfter(hoje) && !it.estaCancelado
-                }
-                .groupBy { it.toLocalDateTime().toLocalDate() }
-
-            val servicosValidos = servicos.filter { !it.estaCancelado }
-            val taxaConclusao = if (servicosValidos.isEmpty()) {
-                0f
-            } else {
-                servicosValidos.count { it.estaRealizado }.toFloat() / servicosValidos.size.toFloat()
-            }
-
-            val streak = calcularStreakDiasAtivos(servicos, hoje)
-            val distribuicao = calcularDistribuicaoSemanal(servicosValidos, hoje)
-
-            state.copy(
-                carregando = false,
-                todosServicos = servicos,
-                servicosDoDia = servicosDia,
-                resumoFinanceiro = resumo,
-                proximoServicoHoje = proximoHoje,
-                servicosPendentesHoje = pendentesHojeLista.size,
-                servicosConcluidosHoje = concluidosHoje,
-                servicosPendentesTriagemHoje = pendentesHojeLista,
-                densidadeTrimestral = densidade90Dias,
-                taxaConclusaoGeral = taxaConclusao,
-                streakDiasAtivos = streak,
-                distribuicaoSemanal = distribuicao
-            )
-        }
-    }
-
-    private fun calcularStreakDiasAtivos(servicos: List<Servico>, hoje: LocalDate): Int {
-        val diasComConclusao = servicos
-            .filter { it.estaRealizado }
-            .map { it.toLocalDateTime().toLocalDate() }
-            .toSet()
-
-        if (diasComConclusao.isEmpty()) return 0
-
-        var cursor = if (diasComConclusao.contains(hoje)) {
-            hoje
-        } else if (diasComConclusao.contains(hoje.minusDays(1))) {
-            hoje.minusDays(1)
-        } else {
-            return 0
-        }
-
-        var streak = 0
-        while (diasComConclusao.contains(cursor)) {
-            streak++
-            cursor = cursor.minusDays(1)
-        }
-        return streak
-    }
-
-    private fun calcularDistribuicaoSemanal(
-        servicos: List<Servico>,
-        hoje: LocalDate
-    ): List<Pair<String, Int>> {
-        val inicioSemana = hoje.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
-        val rotulos = listOf("DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB")
-
-        return (0..6).map { deslocamento ->
-            val dia = inicioSemana.plusDays(deslocamento.toLong())
-            val contagem = servicos.count { it.toLocalDateTime().toLocalDate() == dia }
-            rotulos[deslocamento] to contagem
-        }
-    }
-        fun confirmarServicoTriagem(
+    fun confirmarServicoTriagem(
         servico: Servico,
         tituloAtualizado: String,
         valorAtualizadoTexto: String
@@ -313,6 +168,8 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
     fun dispensarTriagemHoje() {
         _uiState.update { it.copy(triagemHojeDispensada = true) }
     }
+
+    // --- Navegação de Datas e Formulário ---
 
     fun selecionarData(data: LocalDate) {
         _uiState.update { state ->
@@ -414,6 +271,8 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
     }
+
+    // --- Fluxo de Voz / Áudio com Gemini (Sem salvamento automático) ---
 
     fun iniciarGravacaoVoz() {
         try {
@@ -583,6 +442,8 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // --- Notas Rápidas (Offline-First Firestore) ---
+
     fun adicionarNota(texto: String) {
         val uid = uidAtual ?: return
         val textoLimpo = texto.trim()
@@ -611,6 +472,8 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
     }
+
+    // --- Sincronização Nativa (Leitura) com o Calendário do Sistema Android ---
 
     fun sincronizarGoogleCalendarSobDemanda() {
         if (calendarSync.temPermissaoLeitura()) {
@@ -687,4 +550,3 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
         aoSairDoPrimeiroPlano()
     }
 }
-
