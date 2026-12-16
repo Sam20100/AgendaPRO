@@ -4,6 +4,7 @@ import br.com.agendapro.AgendaProApp
 import br.com.agendapro.data.model.OrigemCadastro
 import br.com.agendapro.data.model.ResumoFinanceiro
 import br.com.agendapro.data.model.Servico
+import br.com.agendapro.data.model.StatusServico
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -78,12 +79,17 @@ class ServicoRepository(
         val inicioSemana = hoje.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val fimSemana = hoje.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
 
-        var receitaSemanaAtual = 0.0
-        var receitaMesSelecionado = 0.0
+        var receitaConfirmadaSemana = 0.0
+        var receitaAConfirmarSemana = 0.0
+        var receitaConfirmadaMes = 0.0
+        var receitaAConfirmarMes = 0.0
         var totalServicosSemana = 0
         var totalServicosMes = 0
 
         for (servico in servicos) {
+            val status = servico.statusEnum()
+            if (status == StatusServico.CANCELADO) continue
+
             val dataServico = servico.dataExecucao.toDate()
                 .toInstant()
                 .atZone(zone)
@@ -96,18 +102,28 @@ class ServicoRepository(
 
             if (noMesSelecionado) {
                 totalServicosMes += 1
-                receitaMesSelecionado += servico.valor
+                if (status == StatusServico.REALIZADO) {
+                    receitaConfirmadaMes += servico.valor
+                } else {
+                    receitaAConfirmarMes += servico.valor
+                }
             }
 
             if (naSemanaAtual) {
                 totalServicosSemana += 1
-                receitaSemanaAtual += servico.valor
+                if (status == StatusServico.REALIZADO) {
+                    receitaConfirmadaSemana += servico.valor
+                } else {
+                    receitaAConfirmarSemana += servico.valor
+                }
             }
         }
 
         return ResumoFinanceiro(
-            receitaSemanaAtual = receitaSemanaAtual,
-            receitaMesSelecionado = receitaMesSelecionado,
+            receitaConfirmadaSemana = receitaConfirmadaSemana,
+            receitaAConfirmarSemana = receitaAConfirmarSemana,
+            receitaConfirmadaMes = receitaConfirmadaMes,
+            receitaAConfirmarMes = receitaAConfirmarMes,
             totalServicosSemana = totalServicosSemana,
             totalServicosMes = totalServicosMes
         )
@@ -120,13 +136,18 @@ class ServicoRepository(
         dataHora: LocalDateTime,
         valor: Double,
         concluido: Boolean,
-        origem: OrigemCadastro = OrigemCadastro.TEXTO
+        origem: OrigemCadastro = OrigemCadastro.TEXTO,
+        statusExplicito: StatusServico? = null
     ): Result<String> = runCatching {
         val zone = ZoneId.systemDefault()
         val instantExecucao = dataHora.atZone(zone).toInstant()
         val timestampExecucao = Timestamp(Date.from(instantExecucao))
         val timestampExpira = Timestamp(Date.from(instantExecucao.plusSeconds(90L * 24 * 60 * 60)))
         val agora = Timestamp.now()
+
+        val statusFinal = statusExplicito
+            ?: if (concluido) StatusServico.REALIZADO else StatusServico.PENDENTE
+        val concluidoFinal = statusFinal == StatusServico.REALIZADO
 
         val docRef = if (idExistente.isNullOrBlank()) {
             getServicosCollection(uid).document()
@@ -140,7 +161,8 @@ class ServicoRepository(
                 "titulo" to titulo.trim(),
                 "dataExecucao" to timestampExecucao,
                 "valor" to valor,
-                "concluido" to concluido,
+                "concluido" to concluidoFinal,
+                "status" to statusFinal.name,
                 "origemCadastro" to origem.name,
                 "expiraEm" to timestampExpira,
                 "createdAt" to agora,
@@ -152,7 +174,8 @@ class ServicoRepository(
                 "titulo" to titulo.trim(),
                 "dataExecucao" to timestampExecucao,
                 "valor" to valor,
-                "concluido" to concluido,
+                "concluido" to concluidoFinal,
+                "status" to statusFinal.name,
                 "origemCadastro" to origem.name,
                 "expiraEm" to timestampExpira,
                 "updatedAt" to agora
@@ -163,16 +186,33 @@ class ServicoRepository(
         docRef.id
     }
 
-    suspend fun alternarConclusao(uid: String, servicoId: String, concluido: Boolean): Result<Unit> = runCatching {
-        getServicosCollection(uid).document(servicoId)
-            .update(
-                mapOf(
-                    "concluido" to concluido,
-                    "updatedAt" to Timestamp.now()
-                )
-            )
-            .await()
+    suspend fun atualizarStatusServico(
+        uid: String,
+        servicoId: String,
+        novoStatus: StatusServico,
+        novoTitulo: String? = null,
+        novoValor: Double? = null
+    ): Result<Unit> = runCatching {
+        val campos = mutableMapOf<String, Any>(
+            "status" to novoStatus.name,
+            "concluido" to (novoStatus == StatusServico.REALIZADO),
+            "updatedAt" to Timestamp.now()
+        )
+        if (novoTitulo != null && novoTitulo.isNotBlank()) {
+            campos["titulo"] = novoTitulo.trim()
+        }
+        if (novoValor != null) {
+            campos["valor"] = novoValor
+        }
+        getServicosCollection(uid).document(servicoId).update(campos).await()
     }
+
+    suspend fun alternarConclusao(uid: String, servicoId: String, concluido: Boolean): Result<Unit> =
+        atualizarStatusServico(
+            uid = uid,
+            servicoId = servicoId,
+            novoStatus = if (concluido) StatusServico.REALIZADO else StatusServico.PENDENTE
+        )
 
     suspend fun excluirServico(uid: String, servicoId: String): Result<Unit> = runCatching {
         getServicosCollection(uid).document(servicoId).delete().await()
