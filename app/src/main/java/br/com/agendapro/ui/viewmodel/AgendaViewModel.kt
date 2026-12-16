@@ -11,6 +11,7 @@ import br.com.agendapro.data.model.NotaRapida
 import br.com.agendapro.data.model.OrigemCadastro
 import br.com.agendapro.data.model.ResumoFinanceiro
 import br.com.agendapro.data.model.Servico
+import br.com.agendapro.data.model.StatusServico
 import br.com.agendapro.data.repository.NotaRepository
 import br.com.agendapro.data.repository.ServicoRepository
 import kotlinx.coroutines.Job
@@ -54,6 +55,8 @@ data class AgendaUiState(
     val proximoServicoHoje: Servico? = null,
     val servicosPendentesHoje: Int = 0,
     val servicosConcluidosHoje: Int = 0,
+    val servicosPendentesTriagemHoje: List<Servico> = emptyList(),
+    val triagemHojeDispensada: Boolean = false,
     val densidadeTrimestral: Map<LocalDate, List<Servico>> = emptyMap(),
     val taxaConclusaoGeral: Float = 0f,
     val streakDiasAtivos: Int = 0,
@@ -186,33 +189,34 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 hoje = hoje
             )
 
-            // Métricas de hoje para Bento Dashboard e RadialProgressRing
+            // Métricas de hoje para Bento Dashboard, RadialProgressRing e Triagem Diária
             val servicosHoje = servicos
                 .filter { it.toLocalDateTime().toLocalDate() == hoje }
                 .sortedBy { it.toLocalDateTime() }
-            val pendentesHojeLista = servicosHoje.filter { !it.concluido }
-            val concluidosHoje = servicosHoje.count { it.concluido }
+            val pendentesHojeLista = servicosHoje.filter { it.estaPendente }
+            val concluidosHoje = servicosHoje.count { it.estaRealizado }
             val proximoHoje = pendentesHojeLista
                 .firstOrNull { !it.toLocalDateTime().isBefore(agora.minusMinutes(15)) }
                 ?: pendentesHojeLista.firstOrNull()
 
-            // Matriz de Densidade Trimestral (últimos 90 dias)
+            // Matriz de Densidade Trimestral (últimos 90 dias, ignorando cancelados)
             val densidade90Dias = servicos
                 .filter {
                     val data = it.toLocalDateTime().toLocalDate()
-                    !data.isBefore(inicioJanela90Dias) && !data.isAfter(hoje)
+                    !data.isBefore(inicioJanela90Dias) && !data.isAfter(hoje) && !it.estaCancelado
                 }
                 .groupBy { it.toLocalDateTime().toLocalDate() }
 
-            // Métricas para StatsScreen
-            val taxaConclusao = if (servicos.isEmpty()) {
+            // Métricas para StatsScreen (ignorando cancelados)
+            val servicosValidos = servicos.filter { !it.estaCancelado }
+            val taxaConclusao = if (servicosValidos.isEmpty()) {
                 0f
             } else {
-                servicos.count { it.concluido }.toFloat() / servicos.size.toFloat()
+                servicosValidos.count { it.estaRealizado }.toFloat() / servicosValidos.size.toFloat()
             }
 
             val streak = calcularStreakDiasAtivos(servicos, hoje)
-            val distribuicao = calcularDistribuicaoSemanal(servicos, hoje)
+            val distribuicao = calcularDistribuicaoSemanal(servicosValidos, hoje)
 
             state.copy(
                 carregando = false,
@@ -222,6 +226,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 proximoServicoHoje = proximoHoje,
                 servicosPendentesHoje = pendentesHojeLista.size,
                 servicosConcluidosHoje = concluidosHoje,
+                servicosPendentesTriagemHoje = pendentesHojeLista,
                 densidadeTrimestral = densidade90Dias,
                 taxaConclusaoGeral = taxaConclusao,
                 streakDiasAtivos = streak,
@@ -232,7 +237,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun calcularStreakDiasAtivos(servicos: List<Servico>, hoje: LocalDate): Int {
         val diasComConclusao = servicos
-            .filter { it.concluido }
+            .filter { it.estaRealizado }
             .map { it.toLocalDateTime().toLocalDate() }
             .toSet()
 
@@ -267,6 +272,64 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
             rotulos[deslocamento] to contagem
         }
     }
+
+    // --- Triagem Diária (Janela Modal ao Abrir o App) ---
+
+    fun confirmarServicoTriagem(
+        servico: Servico,
+        tituloAtualizado: String,
+        valorAtualizadoTexto: String
+    ) {
+        val uid = uidAtual ?: return
+        val valorNumerico = valorAtualizadoTexto
+            .replace("R$", "", ignoreCase = true)
+            .replace(" ", "")
+            .replace(",", ".")
+            .toDoubleOrNull() ?: servico.valor
+
+        viewModelScope.launch {
+            repository.atualizarStatusServico(
+                uid = uid,
+                servicoId = servico.id,
+                novoStatus = StatusServico.REALIZADO,
+                novoTitulo = tituloAtualizado.ifBlank { servico.titulo },
+                novoValor = valorNumerico
+            ).onSuccess {
+                _uiState.update {
+                    it.copy(mensagemFeedback = "Serviço confirmado e contabilizado na receita.")
+                }
+            }.onFailure { erro ->
+                _uiState.update {
+                    it.copy(mensagemFeedback = "Erro ao confirmar serviço: ${erro.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun marcarServicoNaoRealizado(servico: Servico) {
+        val uid = uidAtual ?: return
+        viewModelScope.launch {
+            repository.atualizarStatusServico(
+                uid = uid,
+                servicoId = servico.id,
+                novoStatus = StatusServico.CANCELADO
+            ).onSuccess {
+                _uiState.update {
+                    it.copy(mensagemFeedback = "Marcado como não realizado na data.")
+                }
+            }.onFailure { erro ->
+                _uiState.update {
+                    it.copy(mensagemFeedback = "Erro ao atualizar serviço: ${erro.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun dispensarTriagemHoje() {
+        _uiState.update { it.copy(triagemHojeDispensada = true) }
+    }
+
+    // --- Navegação de Datas e Formulário ---
 
     fun selecionarData(data: LocalDate) {
         _uiState.update { state ->
@@ -322,7 +385,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
             data = dt.toLocalDate(),
             hora = dt.toLocalTime(),
             valorTexto = if (servico.valor > 0) String.format("%.2f", servico.valor) else "",
-            concluido = servico.concluido,
+            concluido = servico.estaRealizado,
             origem = servico.origemEnum()
         )
         atualizarFormularioEConflitos(form)
@@ -430,7 +493,6 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                     LocalDateTime.of(_uiState.value.dataSelecionada, LocalTime.of(9, 0))
                 }
 
-                // Preenche o formulário para revisão do usuário (NÃO salva automaticamente)
                 val formPreenchido = _uiState.value.formulario.copy(
                     titulo = resultado.titulo,
                     data = dataHoraExtraida.toLocalDate(),
@@ -515,7 +577,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
         val uid = uidAtual ?: return
         viewModelScope.launch {
             runCatching {
-                repository.alternarConclusao(uid, servico.id, !servico.concluido)
+                repository.alternarConclusao(uid, servico.id, !servico.estaRealizado)
             }.onFailure { erro ->
                 _uiState.update {
                     it.copy(mensagemFeedback = "Erro ao atualizar status: ${erro.localizedMessage}")
