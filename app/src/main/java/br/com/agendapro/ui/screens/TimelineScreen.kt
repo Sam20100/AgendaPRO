@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -125,7 +126,10 @@ fun TimelineScreen(
     }
 
     val diasComServico = remember(uiState.todosServicos) {
-        uiState.todosServicos.map { it.toLocalDateTime().toLocalDate() }.toSet()
+        uiState.todosServicos
+            .filter { !it.estaCancelado }
+            .map { it.toLocalDateTime().toLocalDate() }
+            .toSet()
     }
 
     val formatoDiaCompleto = remember {
@@ -399,25 +403,44 @@ private fun TimelineServicoCard(
 ) {
     val moeda = remember { NumberFormat.getCurrencyInstance(Locale("pt", "BR")) }
     val horaFormatada = servico.toLocalDateTime().format(DateTimeFormatter.ofPattern("HH:mm"))
+    val inativo = servico.estaRealizado || servico.estaCancelado
 
     BentoCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-        onClick = onAlternarConclusao
+        onClick = {
+            if (!servico.estaCancelado) {
+                onAlternarConclusao()
+            }
+        }
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onAlternarConclusao) {
+            IconButton(
+                onClick = {
+                    if (!servico.estaCancelado) {
+                        onAlternarConclusao()
+                    }
+                }
+            ) {
                 Icon(
-                    imageVector = if (servico.concluido) {
-                        Icons.Default.CheckCircle
-                    } else {
-                        Icons.Default.RadioButtonUnchecked
+                    imageVector = when {
+                        servico.estaCancelado -> Icons.Default.Cancel
+                        servico.estaRealizado -> Icons.Default.CheckCircle
+                        else -> Icons.Default.RadioButtonUnchecked
                     },
-                    contentDescription = "Alternar conclusão",
-                    tint = if (servico.concluido) BentoWhite else BentoTextMuted
+                    contentDescription = when {
+                        servico.estaCancelado -> "Serviço não realizado"
+                        servico.estaRealizado -> "Serviço realizado"
+                        else -> "Marcar como realizado"
+                    },
+                    tint = when {
+                        servico.estaCancelado -> BentoErrorAccent
+                        servico.estaRealizado -> BentoWhite
+                        else -> BentoTextMuted
+                    }
                 )
             }
 
@@ -429,10 +452,22 @@ private fun TimelineServicoCard(
                     Text(
                         text = horaFormatada,
                         style = TabularLabelStyle.copy(
-                            color = if (servico.concluido) BentoTextMuted else BentoWhite
+                            color = if (inativo) BentoTextMuted else BentoWhite
                         )
                     )
-                    if (servico.origemEnum() == OrigemCadastro.VOZ) {
+                    if (servico.estaCancelado) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = BentoErrorAccent.copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = "NÃO REALIZADO",
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BentoErrorAccent
+                            )
+                        }
+                    } else if (servico.origemEnum() == OrigemCadastro.VOZ) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = BentoSurfacePressed
@@ -452,8 +487,8 @@ private fun TimelineServicoCard(
                 Text(
                     text = servico.titulo,
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (servico.concluido) BentoTextSecondary else BentoWhite,
-                    textDecoration = if (servico.concluido) {
+                    color = if (inativo) BentoTextSecondary else BentoWhite,
+                    textDecoration = if (inativo) {
                         TextDecoration.LineThrough
                     } else {
                         TextDecoration.None
@@ -467,7 +502,7 @@ private fun TimelineServicoCard(
                 Text(
                     text = moeda.format(servico.valor),
                     style = TabularBodyStyle.copy(
-                        color = if (servico.concluido) BentoTextMuted else BentoTextSecondary
+                        color = if (inativo) BentoTextMuted else BentoTextSecondary
                     )
                 )
             }
