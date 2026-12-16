@@ -63,6 +63,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.agendapro.ui.components.FormularioServicoSheet
+import br.com.agendapro.ui.components.TriagemDiariaDialog
 import br.com.agendapro.ui.theme.BentoBackgroundOled
 import br.com.agendapro.ui.theme.BentoBorderSubtle
 import br.com.agendapro.ui.theme.BentoSurfaceCard
@@ -92,7 +93,6 @@ fun MainNavigationScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle(
         minActiveState = Lifecycle.State.RESUMED
     )
-    
     var abaAtual by rememberSaveable { mutableStateOf(AbaNavegacao.DASHBOARD) }
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -297,7 +297,6 @@ fun MainNavigationScreen(
                 onReverIntroducao = onReverIntroducao,
                 modifier = contentModifier
             )
-
         }
 
         if (uiState.formulario.aberto) {
@@ -319,6 +318,18 @@ fun MainNavigationScreen(
                 onIniciarGravacao = viewModel::iniciarGravacaoVoz,
                 onFinalizarGravacao = viewModel::finalizarGravacaoEExtrairComIA,
                 onConfirmarSalvar = viewModel::confirmarESalvarFormulario
+            )
+        }
+
+        if (!uiState.carregando &&
+            !uiState.triagemHojeDispensada &&
+            uiState.servicosPendentesTriagemHoje.isNotEmpty()
+        ) {
+            TriagemDiariaDialog(
+                servicosHoje = uiState.servicosPendentesTriagemHoje,
+                onConfirmarRealizado = viewModel::confirmarServicoTriagem,
+                onMarcarNaoRealizado = viewModel::marcarServicoNaoRealizado,
+                onDispensar = viewModel::dispensarTriagemHoje
             )
         }
     }
