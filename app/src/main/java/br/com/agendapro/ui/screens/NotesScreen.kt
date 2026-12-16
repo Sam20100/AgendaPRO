@@ -1,7 +1,8 @@
 package br.com.agendapro.ui.screens
 
-import android.content.Intent
-import android.net.Uri
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,6 +43,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -76,10 +78,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import br.com.agendapro.BuildConfig
+import br.com.agendapro.data.update.AppUpdateManager
+import br.com.agendapro.data.update.EstadoDownloadApk
+import br.com.agendapro.data.update.ResultadoConsultaUpdate
 import br.com.agendapro.ui.components.BentoCard
 import br.com.agendapro.ui.theme.BentoBackgroundOled
 import br.com.agendapro.ui.theme.BentoBorderSubtle
@@ -90,16 +92,10 @@ import br.com.agendapro.ui.theme.BentoTextSecondary
 import br.com.agendapro.ui.theme.BentoWhite
 import br.com.agendapro.ui.theme.TabularLabelStyle
 import br.com.agendapro.ui.viewmodel.AgendaUiState
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
-private const val GITHUB_REPO = "Sam20100/AgendaPRO"
 private val DialogSurfaceOled = Color(0xFF141414)
 
 private sealed interface EstadoAtualizacao {
@@ -109,6 +105,10 @@ private sealed interface EstadoAtualizacao {
         val versaoRemota: String,
         val notasRelease: String,
         val urlDownloadApk: String
+    ) : EstadoAtualizacao
+    data class Baixando(
+        val versaoRemota: String,
+        val progresso: Int
     ) : EstadoAtualizacao
     data class JaAtualizado(val versaoAtual: String) : EstadoAtualizacao
     data class Erro(val mensagem: String) : EstadoAtualizacao
@@ -128,15 +128,51 @@ fun NotesScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val updateManager = remember(context) { AppUpdateManager(context.applicationContext) }
     var estadoAtualizacao by remember { mutableStateOf<EstadoAtualizacao>(EstadoAtualizacao.Oculto) }
 
     fun iniciarVerificacaoAtualizacao() {
         estadoAtualizacao = EstadoAtualizacao.Verificando
         scope.launch {
-            estadoAtualizacao = consultarUltimaReleaseGitHub(
-                repo = GITHUB_REPO,
-                versaoLocal = BuildConfig.VERSION_NAME
+            estadoAtualizacao = when (val res = updateManager.consultarUltimaRelease()) {
+                is ResultadoConsultaUpdate.Disponivel -> EstadoAtualizacao.AtualizacaoDisponivel(
+                    versaoRemota = res.versaoRemota,
+                    notasRelease = res.notasRelease,
+                    urlDownloadApk = res.urlDownloadApk
+                )
+                is ResultadoConsultaUpdate.Atualizado -> EstadoAtualizacao.JaAtualizado(res.versaoAtual)
+                is ResultadoConsultaUpdate.Erro -> EstadoAtualizacao.Erro(res.mensagem)
+            }
+        }
+    }
+
+    fun iniciarDownloadEInstalacao(urlApk: String, versaoRemota: String) {
+        if (!updateManager.podeInstalarPacotesDesconhecidos()) {
+            updateManager.abrirConfiguracaoPermissaoInstalacao()
+            estadoAtualizacao = EstadoAtualizacao.Erro(
+                "Ative a permissão 'Instalar apps desconhecidos' para o AgendaPRO e toque em Verificar novamente."
             )
+            return
+        }
+
+        scope.launch {
+            updateManager.baixarEValidarApk(urlApk, versaoRemota).collect { estado ->
+                when (estado) {
+                    is EstadoDownloadApk.Baixando -> {
+                        estadoAtualizacao = EstadoAtualizacao.Baixando(
+                            versaoRemota = versaoRemota,
+                            progresso = estado.progressoPercentual
+                        )
+                    }
+                    is EstadoDownloadApk.Concluido -> {
+                        estadoAtualizacao = EstadoAtualizacao.Oculto
+                        updateManager.iniciarInstalacaoApk(estado.arquivoApk)
+                    }
+                    is EstadoDownloadApk.Falha -> {
+                        estadoAtualizacao = EstadoAtualizacao.Erro(estado.mensagem)
+                    }
+                }
+            }
         }
     }
 
@@ -200,7 +236,6 @@ fun NotesScreen(
             if (deveAbrir) abrirCartao() else fecharCartao()
         }
 
-        // Permite puxar o cartão para baixo mesmo arrastando pelo conteúdo interno quando no topo da rolagem
         val nestedScrollWallet = remember(offsetFechadoPx) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -378,7 +413,6 @@ fun NotesScreen(
                 }
             }
         }
-
         // Camada 2: Cartão Deslizável Contínuo (Arrastar para cima abre, arrastar para baixo fecha)
         Surface(
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
@@ -392,7 +426,6 @@ fun NotesScreen(
                 .nestedScroll(nestedScrollWallet)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Alça Superior Arrastável (Funciona tanto fechada quanto aberta)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -469,7 +502,6 @@ fun NotesScreen(
 
                 HorizontalDivider(color = BentoBorderSubtle)
 
-                // Conteúdo Interno do Cartão Expandido
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -527,7 +559,7 @@ fun NotesScreen(
                         Spacer(Modifier.height(12.dp))
 
                         Text(
-                            text = "NOVIDADES DA VERSÃO (v1.1.9)",
+                            text = "NOVIDADES DA VERSÃO (v${BuildConfig.VERSION_NAME})",
                             style = MaterialTheme.typography.labelSmall,
                             color = BentoTextSecondary
                         )
@@ -535,14 +567,14 @@ fun NotesScreen(
                         Text(
                             text = "• Separação entre Receita Confirmada (paga) e Receita a Confirmar.\n" +
                                 "• Triagem diária ao abrir o app com gestos para Realizado / Não realizado.\n" +
-                                "• Tutorial assistido interativo com destaque tela por tela.",
+                                "• Autoatualização segura em cache privado com limpeza automática de APKs.",
                             style = MaterialTheme.typography.bodySmall,
                             color = BentoWhite,
                             lineHeight = 19.sp
                         )
                     }
 
-                    // Card 2: Tutorial Assistido Interativo (Estilo Play Store)
+                    // Card 2: Tutorial Assistido Interativo
                     BentoCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -659,11 +691,14 @@ fun NotesScreen(
             }
         }
 
-        // Modal de Verificação de Atualizações GitHub Releases
+        // Modal de Atualização Integrado com AppUpdateManager (Cache Privado + Progresso)
         if (estadoAtualizacao != EstadoAtualizacao.Oculto) {
+            val bloqueado = estadoAtualizacao is EstadoAtualizacao.Verificando ||
+                estadoAtualizacao is EstadoAtualizacao.Baixando
+
             AlertDialog(
                 onDismissRequest = {
-                    if (estadoAtualizacao !is EstadoAtualizacao.Verificando) {
+                    if (!bloqueado) {
                         estadoAtualizacao = EstadoAtualizacao.Oculto
                     }
                 },
@@ -676,8 +711,9 @@ fun NotesScreen(
                         text = when (estadoAtualizacao) {
                             is EstadoAtualizacao.Verificando -> "Verificando atualizações..."
                             is EstadoAtualizacao.AtualizacaoDisponivel -> "Nova versão disponível"
+                            is EstadoAtualizacao.Baixando -> "Baixando atualização..."
                             is EstadoAtualizacao.JaAtualizado -> "Aplicativo atualizado"
-                            is EstadoAtualizacao.Erro -> "Falha na verificação"
+                            is EstadoAtualizacao.Erro -> "Aviso de atualização"
                             EstadoAtualizacao.Oculto -> ""
                         },
                         style = MaterialTheme.typography.titleMedium,
@@ -718,6 +754,26 @@ fun NotesScreen(
                                         maxLines = 6
                                     )
                                 }
+                                Text(
+                                    text = "O instalador será baixado em cache seguro e removido automaticamente após a atualização.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BentoTextMuted
+                                )
+                            }
+                        }
+
+                        is EstadoAtualizacao.Baixando -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "Baixando v${estado.versaoRemota}: ${estado.progresso}%",
+                                    style = TabularLabelStyle.copy(color = BentoWhite)
+                                )
+                                LinearProgressIndicator(
+                                    progress = { estado.progresso / 100f },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = BentoWhite,
+                                    trackColor = BentoBorderSubtle
+                                )
                             }
                         }
 
@@ -745,9 +801,10 @@ fun NotesScreen(
                         is EstadoAtualizacao.AtualizacaoDisponivel -> {
                             Button(
                                 onClick = {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(estado.urlDownloadApk))
-                                    context.startActivity(intent)
-                                    estadoAtualizacao = EstadoAtualizacao.Oculto
+                                    iniciarDownloadEInstalacao(
+                                        urlApk = estado.urlDownloadApk,
+                                        versaoRemota = estado.versaoRemota
+                                    )
                                 },
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
@@ -756,14 +813,15 @@ fun NotesScreen(
                                 )
                             ) {
                                 Text(
-                                    text = "Baixar APK",
+                                    text = "Baixar e Instalar",
                                     color = Color.Black,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
 
-                        is EstadoAtualizacao.Verificando -> Unit
+                        is EstadoAtualizacao.Verificando,
+                        is EstadoAtualizacao.Baixando -> Unit
 
                         else -> {
                             Button(
@@ -797,77 +855,4 @@ fun NotesScreen(
             )
         }
     }
-}
-
-private suspend fun consultarUltimaReleaseGitHub(
-    repo: String,
-    versaoLocal: String
-): EstadoAtualizacao = withContext(Dispatchers.IO) {
-    runCatching {
-        val url = URL("https://api.github.com/repos/$repo/releases/latest")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8000
-            readTimeout = 8000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "AgendaPRO-Android")
-        }
-
-        val statusCode = conn.responseCode
-        if (statusCode == 404) {
-            return@withContext EstadoAtualizacao.JaAtualizado(versaoLocal)
-        }
-        if (statusCode !in 200..299) {
-            return@withContext EstadoAtualizacao.Erro("Erro HTTP $statusCode ao consultar atualizações.")
-        }
-
-        val resposta = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
-
-        val json = JSONObject(resposta)
-        val tagName = json.optString("tag_name", "").removePrefix("v").removePrefix("V").trim()
-        val bodyNotas = json.optString("body", "").trim()
-        val htmlUrl = json.optString("html_url", "https://github.com/$repo/releases")
-
-        var urlApk = htmlUrl
-        val assets = json.optJSONArray("assets")
-        if (assets != null) {
-            for (i in 0 until assets.length()) {
-                val asset = assets.getJSONObject(i)
-                val nomeAsset = asset.optString("name", "")
-                if (nomeAsset.endsWith(".apk", ignoreCase = true)) {
-                    urlApk = asset.optString("browser_download_url", htmlUrl)
-                    break
-                }
-            }
-        }
-
-        if (tagName.isNotEmpty() && ehVersaoMaisNova(remota = tagName, local = versaoLocal)) {
-            EstadoAtualizacao.AtualizacaoDisponivel(
-                versaoRemota = tagName,
-                notasRelease = bodyNotas,
-                urlDownloadApk = urlApk
-            )
-        } else {
-            EstadoAtualizacao.JaAtualizado(versaoLocal)
-        }
-    }.getOrElse { erro ->
-        EstadoAtualizacao.Erro(
-            "Sem conexão ou falha ao consultar GitHub: ${erro.localizedMessage ?: "erro desconhecido"}"
-        )
-    }
-}
-
-private fun ehVersaoMaisNova(remota: String, local: String): Boolean {
-    val partesRemota = remota.split(".").mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
-    val partesLocal = local.split(".").mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
-    val tamanhoMax = maxOf(partesRemota.size, partesLocal.size)
-
-    for (i in 0 until tamanhoMax) {
-        val r = partesRemota.getOrElse(i) { 0 }
-        val l = partesLocal.getOrElse(i) { 0 }
-        if (r > l) return true
-        if (r < l) return false
-    }
-    return false
 }
