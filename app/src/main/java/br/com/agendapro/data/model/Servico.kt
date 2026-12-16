@@ -87,4 +87,10 @@ data class ResumoFinanceiro(
     val receitaAConfirmarMes: Double = 0.0,
     val totalServicosSemana: Int = 0,
     val totalServicosMes: Int = 0
-)
+) {
+    val receitaSemanaAtual: Double
+        get() = receitaConfirmadaSemana
+
+    val receitaMesSelecionado: Double
+        get() = receitaConfirmadaMes
+}
