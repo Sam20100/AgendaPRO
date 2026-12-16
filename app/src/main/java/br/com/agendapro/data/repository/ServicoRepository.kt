@@ -49,7 +49,6 @@ class ServicoRepository(
                 batch.commit().await()
             }
         } catch (_: Exception) {
-            // Falha silenciosa durante rotina de limpeza offline-first
         }
     }
 
@@ -233,3 +232,16 @@ class ServicoRepository(
             campos["valor"] = novoValor
         }
         getServicosCollection(uid).document(servicoId).update(campos).await()
+    }
+
+    suspend fun alternarConclusao(uid: String, servicoId: String, concluido: Boolean): Result<Unit> =
+        atualizarStatusServico(
+            uid = uid,
+            servicoId = servicoId,
+            novoStatus = if (concluido) StatusServico.REALIZADO else StatusServico.PENDENTE
+        )
+
+    suspend fun excluirServico(uid: String, servicoId: String): Result<Unit> = runCatching {
+        getServicosCollection(uid).document(servicoId).delete().await()
+    }
+}
