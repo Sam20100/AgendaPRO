@@ -2,20 +2,13 @@ package br.com.agendapro.ui.screens
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,9 +30,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -57,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,20 +60,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import br.com.agendapro.BuildConfig
 import br.com.agendapro.ui.components.BentoCard
 import br.com.agendapro.ui.theme.BentoBackgroundOled
 import br.com.agendapro.ui.theme.BentoBorderSubtle
 import br.com.agendapro.ui.theme.BentoErrorAccent
 import br.com.agendapro.ui.theme.BentoSurfaceCard
-import br.com.agendapro.ui.theme.BentoSurfacePressed
 import br.com.agendapro.ui.theme.BentoTextMuted
 import br.com.agendapro.ui.theme.BentoTextSecondary
 import br.com.agendapro.ui.theme.BentoWhite
@@ -114,23 +119,16 @@ fun NotesScreen(
     uiState: AgendaUiState,
     onAdicionarNota: (String) -> Unit,
     onExcluirNota: (String) -> Unit,
-    onReverIntroducao: () -> Unit = {},
+    onIniciarTutorialAssistido: () -> Unit = {},
+    onRegistrarAlvoTutorial: (String, Rect) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var rascunhoNota by remember { mutableStateOf("") }
     val formatoDataHora = remember { DateTimeFormatter.ofPattern("dd/MM/yyyy • HH:mm") }
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var estadoAtualizacao by remember { mutableStateOf<EstadoAtualizacao>(EstadoAtualizacao.Oculto) }
-
-    // Controle do cartão estilo Samsung Wallet (ancorado na borda inferior)
-    var walletExpandido by remember { mutableStateOf(false) }
-    var arrasteVerticalPx by remember { mutableFloatStateOf(0f) }
-    val deslocamentoAnimado by animateFloatAsState(
-        targetValue = arrasteVerticalPx,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "wallet_drag_offset"
-    )
 
     fun iniciarVerificacaoAtualizacao() {
         estadoAtualizacao = EstadoAtualizacao.Verificando
@@ -142,11 +140,107 @@ fun NotesScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(BentoBackgroundOled)
     ) {
+        val alturaTotalPx = with(density) { maxHeight.toPx() }
+        val alturaRecolhidaPx = with(density) { 64.dp.toPx() }
+        val offsetFechadoPx = (alturaTotalPx - alturaRecolhidaPx).coerceAtLeast(0f)
+
+        val offsetY = remember { Animatable(0f) }
+        var jaInicializouPosicao by remember { mutableStateOf(false) }
+        var ultimoDeltaArraste by remember { mutableFloatStateOf(0f) }
+
+        LaunchedEffect(offsetFechadoPx) {
+            if (offsetFechadoPx > 0f) {
+                if (!jaInicializouPosicao) {
+                    offsetY.snapTo(offsetFechadoPx)
+                    jaInicializouPosicao = true
+                } else if (offsetY.value > offsetFechadoPx) {
+                    offsetY.snapTo(offsetFechadoPx)
+                }
+            }
+        }
+
+        val deslocamentoAtualPx = if (!jaInicializouPosicao) offsetFechadoPx else offsetY.value
+        val progressoAbertura = if (offsetFechadoPx > 0f) {
+            (1f - (deslocamentoAtualPx / offsetFechadoPx)).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val estaAberto = progressoAbertura > 0.5f
+
+        fun abrirCartao() {
+            scope.launch {
+                offsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                )
+            }
+        }
+
+        fun fecharCartao() {
+            scope.launch {
+                offsetY.animateTo(
+                    targetValue = offsetFechadoPx,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                )
+            }
+        }
+
+        fun finalizarGestoArraste() {
+            val deveAbrir = when {
+                ultimoDeltaArraste < -2f && progressoAbertura > 0.12f -> true
+                ultimoDeltaArraste > 2f && progressoAbertura < 0.88f -> false
+                else -> progressoAbertura >= 0.5f
+            }
+            ultimoDeltaArraste = 0f
+            if (deveAbrir) abrirCartao() else fecharCartao()
+        }
+
+        // Permite puxar o cartão para baixo mesmo arrastando pelo conteúdo interno quando no topo da rolagem
+        val nestedScrollWallet = remember(offsetFechadoPx) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    val deltaY = available.y
+                    if (deltaY < 0f && offsetY.value > 0f) {
+                        val novo = (offsetY.value + deltaY).coerceIn(0f, offsetFechadoPx)
+                        val consumido = novo - offsetY.value
+                        ultimoDeltaArraste = deltaY
+                        scope.launch { offsetY.snapTo(novo) }
+                        return Offset(0f, consumido)
+                    }
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource
+                ): Offset {
+                    val deltaY = available.y
+                    if (deltaY > 0f && source == NestedScrollSource.UserInput) {
+                        val novo = (offsetY.value + deltaY).coerceIn(0f, offsetFechadoPx)
+                        val consumido = novo - offsetY.value
+                        ultimoDeltaArraste = deltaY
+                        scope.launch { offsetY.snapTo(novo) }
+                        return Offset(0f, consumido)
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (offsetY.value > 0f && offsetY.value < offsetFechadoPx) {
+                        finalizarGestoArraste()
+                        return available
+                    }
+                    return Velocity.Zero
+                }
+            }
+        }
+
         // Camada 1: Lista principal de Notas Rápidas
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -154,7 +248,7 @@ fun NotesScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 16.dp,
-                bottom = 84.dp // Espaço reservado para a aba inferior estilo Wallet
+                bottom = 84.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -285,159 +379,105 @@ fun NotesScreen(
             }
         }
 
-        // Camada 2: Aba Inferior Recolhida (Estilo Samsung Wallet)
-        if (!walletExpandido) {
-            Surface(
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                color = BentoSurfaceCard,
-                border = BorderStroke(1.dp, BentoBorderSubtle),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .offset { IntOffset(0, deslocamentoAnimado.roundToInt().coerceAtMost(0)) }
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                arrasteVerticalPx = (arrasteVerticalPx + dragAmount)
-                                    .coerceIn(-180f, 0f)
-                            },
-                            onDragEnd = {
-                                if (arrasteVerticalPx < -45f) {
-                                    walletExpandido = true
-                                }
-                                arrasteVerticalPx = 0f
-                            },
-                            onDragCancel = {
-                                arrasteVerticalPx = 0f
-                            }
-                        )
-                    }
-                    .clickable { walletExpandido = true }
-            ) {
+        // Camada 2: Cartão Deslizável Contínuo (Arrastar para cima abre, arrastar para baixo fecha)
+        Surface(
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            color = if (progressoAbertura > 0.25f) BentoBackgroundOled else BentoSurfaceCard,
+            border = BorderStroke(1.dp, BentoBorderSubtle),
+            shadowElevation = 10.dp,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (progressoAbertura > 0.85f) 0.dp else 10.dp)
+                .offset { IntOffset(0, deslocamentoAtualPx.roundToInt()) }
+                .nestedScroll(nestedScrollWallet)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Alça Superior Arrastável (Funciona tanto fechada quanto aberta)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .onGloballyPositioned { coords ->
+                            if (coords.isAttached && !estaAberto) {
+                                onRegistrarAlvoTutorial("notes_wallet_handle", coords.boundsInRoot())
+                            }
+                        }
+                        .pointerInput(offsetFechadoPx) {
+                            detectVerticalDragGestures(
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    ultimoDeltaArraste = dragAmount
+                                    scope.launch {
+                                        val novo = (offsetY.value + dragAmount)
+                                            .coerceIn(0f, offsetFechadoPx)
+                                        offsetY.snapTo(novo)
+                                    }
+                                },
+                                onDragEnd = { finalizarGestoArraste() },
+                                onDragCancel = { finalizarGestoArraste() }
+                            )
+                        }
+                        .clickable {
+                            if (estaAberto) fecharCartao() else abrirCartao()
+                        }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Puxador visual característico do Samsung Wallet
                     Box(
                         modifier = Modifier
-                            .width(38.dp)
+                            .width(40.dp)
                             .height(4.dp)
                             .clip(CircleShape)
                             .background(BentoTextMuted)
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "AgendaPRO • v${BuildConfig.VERSION_NAME}",
+                            text = if (estaAberto) {
+                                "Central do Aplicativo"
+                            } else {
+                                "AgendaPRO • v${BuildConfig.VERSION_NAME}"
+                            },
                             style = TabularLabelStyle.copy(
                                 color = BentoWhite,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             )
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Atualizações e Créditos",
+                                text = if (estaAberto) "Arraste p/ fechar" else "Arraste p/ abrir",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = BentoTextSecondary
                             )
                             Spacer(Modifier.width(4.dp))
                             Icon(
-                                imageVector = Icons.Default.KeyboardArrowUp,
-                                contentDescription = "Arrastar para cima",
+                                imageVector = if (estaAberto) {
+                                    Icons.Default.KeyboardArrowDown
+                                } else {
+                                    Icons.Default.KeyboardArrowUp
+                                },
+                                contentDescription = if (estaAberto) "Fechar painel" else "Abrir painel",
                                 tint = BentoWhite,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 }
-            }
-        }
 
-        // Camada 3: Página Oculta Expandida (Atualizações, Créditos e Rever Introdução)
-        AnimatedVisibility(
-            visible = walletExpandido,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = BentoBackgroundOled,
-                border = BorderStroke(1.dp, BentoBorderSubtle),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                arrasteVerticalPx = (arrasteVerticalPx + dragAmount)
-                                    .coerceIn(0f, 240f)
-                            },
-                            onDragEnd = {
-                                if (arrasteVerticalPx > 80f) {
-                                    walletExpandido = false
-                                }
-                                arrasteVerticalPx = 0f
-                            },
-                            onDragCancel = {
-                                arrasteVerticalPx = 0f
-                            }
-                        )
-                    }
-            ) {
+                HorizontalDivider(color = BentoBorderSubtle)
+
+                // Conteúdo Interno do Cartão Expandido
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Cabeçalho do Cartão Expandido (Arraste para baixo ou toque para recolher)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { walletExpandido = false },
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(42.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(BentoTextMuted)
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Central do Aplicativo",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = BentoWhite
-                            )
-                            IconButton(onClick = { walletExpandido = false }) {
-                                Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = "Recolher painel",
-                                    tint = BentoWhite
-                                )
-                            }
-                        }
-                    }
-
-                    // Cartão 1: Versão Atual e Verificação de Atualizações
+                    // Card 1: Versão Atual e Verificação de Atualizações
                     BentoCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -487,22 +527,22 @@ fun NotesScreen(
                         Spacer(Modifier.height(12.dp))
 
                         Text(
-                            text = "NOVIDADES DESTA VERSÃO (v1.1.8)",
+                            text = "NOVIDADES DA VERSÃO (v1.1.9)",
                             style = MaterialTheme.typography.labelSmall,
                             color = BentoTextSecondary
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "• Seleção instantânea de datas na Agenda com 1 único toque.\n" +
-                                "• Cartão deslizante estilo Wallet na aba Notas para acesso rápido.\n" +
-                                "• Tela de introdução inicial com apresentação do sistema e créditos.",
+                            text = "• Separação entre Receita Confirmada (paga) e Receita a Confirmar.\n" +
+                                "• Triagem diária ao abrir o app com gestos para Realizado / Não realizado.\n" +
+                                "• Tutorial assistido interativo com destaque tela por tela.",
                             style = MaterialTheme.typography.bodySmall,
                             color = BentoWhite,
                             lineHeight = 19.sp
                         )
                     }
 
-                    // Cartão 2: Rever Introdução
+                    // Card 2: Tutorial Assistido Interativo (Estilo Play Store)
                     BentoCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -511,35 +551,44 @@ fun NotesScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "GUIA DE BOAS-VINDAS",
+                                    text = "GUIA INTERATIVO NA TELA",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = BentoTextSecondary
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "Rever apresentação inicial",
+                                    text = "Tutorial assistido",
                                     style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
                                     color = BentoWhite
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Destaca cada função e tela passo a passo.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = BentoTextSecondary
                                 )
                             }
 
+                            Spacer(Modifier.width(12.dp))
+
                             OutlinedButton(
                                 onClick = {
-                                    walletExpandido = false
-                                    onReverIntroducao()
+                                    fecharCartao()
+                                    onIniciarTutorialAssistido()
                                 },
                                 shape = RoundedCornerShape(16.dp),
                                 border = BorderStroke(1.dp, BentoWhite)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.PlayCircleOutline,
+                                    imageVector = Icons.Default.Explore,
                                     contentDescription = null,
                                     tint = BentoWhite,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Abrir",
+                                    text = "Iniciar",
                                     color = BentoWhite,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -547,7 +596,7 @@ fun NotesScreen(
                         }
                     }
 
-                    // Cartão 3: Créditos e Arquitetura de Privacidade
+                    // Card 3: Créditos e Privacidade
                     BentoCard(modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
@@ -605,7 +654,7 @@ fun NotesScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(24.dp))
                 }
             }
         }
