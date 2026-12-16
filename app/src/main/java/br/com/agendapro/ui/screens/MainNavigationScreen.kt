@@ -84,11 +84,15 @@ private enum class AbaNavegacao(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainNavigationScreen(viewModel: AgendaViewModel) {
+fun MainNavigationScreen(
+    viewModel: AgendaViewModel,
+    onReverIntroducao: () -> Unit = {}
+) {
     // Coleta atrelada exclusivamente ao estado RESUMED (foreground-only)
     val uiState by viewModel.uiState.collectAsStateWithLifecycle(
         minActiveState = Lifecycle.State.RESUMED
     )
+    
     var abaAtual by rememberSaveable { mutableStateOf(AbaNavegacao.DASHBOARD) }
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -290,8 +294,10 @@ fun MainNavigationScreen(viewModel: AgendaViewModel) {
                 uiState = uiState,
                 onAdicionarNota = viewModel::adicionarNota,
                 onExcluirNota = viewModel::excluirNota,
+                onReverIntroducao = onReverIntroducao,
                 modifier = contentModifier
             )
+
         }
 
         if (uiState.formulario.aberto) {
