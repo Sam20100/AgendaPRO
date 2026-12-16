@@ -17,6 +17,12 @@ enum class ConfiancaExtracao {
     BAIXA
 }
 
+enum class StatusServico {
+    PENDENTE,
+    REALIZADO,
+    CANCELADO
+}
+
 data class Servico(
     @DocumentId
     val id: String = "",
@@ -24,6 +30,7 @@ data class Servico(
     val dataExecucao: Timestamp = Timestamp.now(),
     val valor: Double = 0.0,
     val concluido: Boolean = false,
+    val status: String = "",
     val origemCadastro: String = OrigemCadastro.TEXTO.name,
     val expiraEm: Timestamp = Timestamp.now()
 ) {
@@ -37,6 +44,23 @@ data class Servico(
         return runCatching { OrigemCadastro.valueOf(origemCadastro) }
             .getOrDefault(OrigemCadastro.TEXTO)
     }
+
+    fun statusEnum(): StatusServico {
+        if (status.isNotBlank()) {
+            return runCatching { StatusServico.valueOf(status) }
+                .getOrDefault(if (concluido) StatusServico.REALIZADO else StatusServico.PENDENTE)
+        }
+        return if (concluido) StatusServico.REALIZADO else StatusServico.PENDENTE
+    }
+
+    val estaRealizado: Boolean
+        get() = statusEnum() == StatusServico.REALIZADO
+
+    val estaPendente: Boolean
+        get() = statusEnum() == StatusServico.PENDENTE
+
+    val estaCancelado: Boolean
+        get() = statusEnum() == StatusServico.CANCELADO
 }
 
 data class ExtracaoVozResultado(
@@ -57,8 +81,10 @@ data class EventoCalendarioExterno(
 )
 
 data class ResumoFinanceiro(
-    val receitaSemanaAtual: Double = 0.0,
-    val receitaMesSelecionado: Double = 0.0,
+    val receitaConfirmadaSemana: Double = 0.0,
+    val receitaAConfirmarSemana: Double = 0.0,
+    val receitaConfirmadaMes: Double = 0.0,
+    val receitaAConfirmarMes: Double = 0.0,
     val totalServicosSemana: Int = 0,
     val totalServicosMes: Int = 0
 )
