@@ -1,7 +1,7 @@
 package br.com.agendapro.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,11 +98,15 @@ fun TimelineScreen(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = indiceInicial)
     val coroutineScope = rememberCoroutineScope()
 
+    // Só desloca o carrossel se a data selecionada estiver fora da área visível
     LaunchedEffect(dataSelecionada) {
         val idx = listaDias.indexOf(dataSelecionada)
-        if (idx >= 0 && !listState.isScrollInProgress) {
-            val destino = (idx - 2).coerceAtLeast(0)
-            listState.animateScrollToItem(destino)
+        if (idx >= 0) {
+            val visiveis = listState.layoutInfo.visibleItemsInfo.map { it.index }
+            if (idx !in visiveis) {
+                val destino = (idx - 2).coerceAtLeast(0)
+                listState.animateScrollToItem(destino)
+            }
         }
     }
 
@@ -209,64 +213,63 @@ fun TimelineScreen(
                             .getDisplayName(TextStyle.NARROW, localePt)
                             .uppercase()
 
-                        Column(
-                            modifier = Modifier
-                                .width(48.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(
-                                    when {
-                                        ativo -> BentoWhite
-                                        ehHoje -> BentoSurfacePressed
-                                        else -> BentoBackgroundOled
-                                    }
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = when {
-                                        ativo -> BentoWhite
-                                        ehHoje -> BentoWhite.copy(alpha = 0.55f)
-                                        else -> BentoBorderSubtle
-                                    },
-                                    shape = RoundedCornerShape(18.dp)
-                                )
-                                .clickable {
-                                    if (YearMonth.from(dia) != uiState.mesAtual) {
-                                        val diffMeses = YearMonth.from(dia).year * 12L +
-                                            YearMonth.from(dia).monthValue -
-                                            (uiState.mesAtual.year * 12L + uiState.mesAtual.monthValue)
-                                        onAlterarMes(diffMeses)
-                                    }
-                                    onSelecionarData(dia)
+                        Surface(
+                            onClick = {
+                                onSelecionarData(dia)
+                                val mesDoDia = YearMonth.from(dia)
+                                if (mesDoDia != uiState.mesAtual) {
+                                    val diffMeses = (mesDoDia.year * 12L + mesDoDia.monthValue) -
+                                        (uiState.mesAtual.year * 12L + uiState.mesAtual.monthValue)
+                                    onAlterarMes(diffMeses)
                                 }
-                                .padding(vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            color = when {
+                                ativo -> BentoWhite
+                                ehHoje -> BentoSurfacePressed
+                                else -> BentoBackgroundOled
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = when {
+                                    ativo -> BentoWhite
+                                    ehHoje -> BentoWhite.copy(alpha = 0.55f)
+                                    else -> BentoBorderSubtle
+                                }
+                            ),
+                            modifier = Modifier.width(48.dp)
                         ) {
-                            Text(
-                                text = letraDia,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (ativo) BentoBackgroundOled else BentoTextSecondary
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = dia.dayOfMonth.toString().padStart(2, '0'),
-                                style = TabularBodyStyle.copy(
-                                    color = if (ativo) BentoBackgroundOled else BentoWhite,
-                                    fontWeight = FontWeight.Bold
+                            Column(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = letraDia,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (ativo) BentoBackgroundOled else BentoTextSecondary
                                 )
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            temServico && ativo -> BentoBackgroundOled
-                                            temServico -> BentoWhite
-                                            else -> Color.Transparent
-                                        }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = dia.dayOfMonth.toString().padStart(2, '0'),
+                                    style = TabularBodyStyle.copy(
+                                        color = if (ativo) BentoBackgroundOled else BentoWhite,
+                                        fontWeight = FontWeight.Bold
                                     )
-                            )
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                temServico && ativo -> BentoBackgroundOled
+                                                temServico -> BentoWhite
+                                                else -> Color.Transparent
+                                            }
+                                        )
+                                )
+                            }
                         }
                     }
                 }
