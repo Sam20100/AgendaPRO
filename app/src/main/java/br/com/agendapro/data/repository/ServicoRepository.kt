@@ -156,7 +156,7 @@ class ServicoRepository(
         }
 
         if (idExistente.isNullOrBlank()) {
-            val dados = hashMapOf(
+            val dados = hashMapOf<String, Any>(
                 "userId" to uid,
                 "titulo" to titulo.trim(),
                 "dataExecucao" to timestampExecucao,
@@ -168,9 +168,24 @@ class ServicoRepository(
                 "createdAt" to agora,
                 "updatedAt" to agora
             )
-            docRef.set(dados).await()
+            try {
+                docRef.set(dados).await()
+            } catch (e: Exception) {
+                val dadosCompat = hashMapOf<String, Any>(
+                    "userId" to uid,
+                    "titulo" to titulo.trim(),
+                    "dataExecucao" to timestampExecucao,
+                    "valor" to valor,
+                    "concluido" to concluidoFinal,
+                    "origemCadastro" to origem.name,
+                    "expiraEm" to timestampExpira,
+                    "createdAt" to agora,
+                    "updatedAt" to agora
+                )
+                docRef.set(dadosCompat).await()
+            }
         } else {
-            val atualizacao = mapOf(
+            val atualizacao = mapOf<String, Any>(
                 "titulo" to titulo.trim(),
                 "dataExecucao" to timestampExecucao,
                 "valor" to valor,
@@ -180,7 +195,20 @@ class ServicoRepository(
                 "expiraEm" to timestampExpira,
                 "updatedAt" to agora
             )
-            docRef.update(atualizacao).await()
+            try {
+                docRef.update(atualizacao).await()
+            } catch (e: Exception) {
+                val atualizacaoCompat = mapOf<String, Any>(
+                    "titulo" to titulo.trim(),
+                    "dataExecucao" to timestampExecucao,
+                    "valor" to valor,
+                    "concluido" to concluidoFinal,
+                    "origemCadastro" to origem.name,
+                    "expiraEm" to timestampExpira,
+                    "updatedAt" to agora
+                )
+                docRef.update(atualizacaoCompat).await()
+            }
         }
 
         docRef.id
@@ -205,16 +233,3 @@ class ServicoRepository(
             campos["valor"] = novoValor
         }
         getServicosCollection(uid).document(servicoId).update(campos).await()
-    }
-
-    suspend fun alternarConclusao(uid: String, servicoId: String, concluido: Boolean): Result<Unit> =
-        atualizarStatusServico(
-            uid = uid,
-            servicoId = servicoId,
-            novoStatus = if (concluido) StatusServico.REALIZADO else StatusServico.PENDENTE
-        )
-
-    suspend fun excluirServico(uid: String, servicoId: String): Result<Unit> = runCatching {
-        getServicosCollection(uid).document(servicoId).delete().await()
-    }
-}
