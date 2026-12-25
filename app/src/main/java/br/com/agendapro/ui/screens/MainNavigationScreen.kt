@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import br.com.agendapro.data.model.ModoUsoApp
 import br.com.agendapro.ui.components.FormularioServicoSheet
 import br.com.agendapro.ui.components.PassoTutorialAssistido
 import br.com.agendapro.ui.components.TriagemDiariaDialog
@@ -111,27 +112,40 @@ fun MainNavigationScreen(
     var passoTutorialIdx by rememberSaveable { mutableIntStateOf(0) }
     val alvosTutorial = remember { mutableStateMapOf<String, Rect>() }
 
-    val roteiroTutorial = remember {
+    val roteiroTutorial = remember(uiState.modoUso) {
+        val ehFinanceiro = uiState.modoUso == ModoUsoApp.FINANCEIRO
         listOf(
             AbaNavegacao.DASHBOARD to PassoTutorialAssistido(
                 chaveAlvo = "dashboard_hoje",
-                titulo = "Resumo do Dia e Próximo Horário",
-                descricao = "Acompanhe em tempo real quantos serviços já realizou hoje e qual é o próximo cliente agendado."
+                titulo = if (ehFinanceiro) "Resumo do Dia e Próximo Lançamento" else "Resumo do Dia e Próximo Horário",
+                descricao = if (ehFinanceiro) {
+                    "Acompanhe em tempo real quantas entradas e saídas já confirmou hoje e qual é o próximo lançamento previsto."
+                } else {
+                    "Acompanhe em tempo real quantos serviços já realizou hoje e qual é o próximo cliente agendado."
+                }
             ),
             AbaNavegacao.DASHBOARD to PassoTutorialAssistido(
                 chaveAlvo = "dashboard_financeiro",
-                titulo = "Receita Confirmada vs. A Confirmar",
-                descricao = "Veja com clareza o valor já confirmado como pago e o saldo previsto dos serviços ainda agendados."
+                titulo = if (ehFinanceiro) "Entradas, Saídas e Saldo" else "Receita Confirmada vs. A Confirmar",
+                descricao = if (ehFinanceiro) {
+                    "Veja o total que entrou, o que saiu e o seu saldo líquido da semana e do mês."
+                } else {
+                    "Veja com clareza o valor já confirmado como pago e o saldo previsto dos serviços ainda agendados."
+                }
             ),
             AbaNavegacao.DASHBOARD to PassoTutorialAssistido(
                 chaveAlvo = "fab_novo_servico",
-                titulo = "Agendar por Texto ou Voz",
-                descricao = "Toque no botão + para cadastrar um serviço manualmente ou ditar por voz para a IA extrair data, hora e valor."
+                titulo = if (ehFinanceiro) "Registrar Entrada ou Saída" else "Agendar por Texto ou Voz",
+                descricao = if (ehFinanceiro) {
+                    "Toque no botão + para lançar uma entrada ou saída manualmente ou ditar por voz para a IA preencher data e valor."
+                } else {
+                    "Toque no botão + para cadastrar um serviço manualmente ou ditar por voz para a IA extrair data, hora e valor."
+                }
             ),
             AbaNavegacao.TIMELINE to PassoTutorialAssistido(
                 chaveAlvo = "timeline_dias",
                 titulo = "Agenda Rápida em 1 Toque",
-                descricao = "Deslize entre os dias e toque uma única vez em qualquer data para visualizar, concluir ou editar seus serviços."
+                descricao = "Deslize entre os dias e toque uma única vez em qualquer data para visualizar, confirmar ou editar seus registros."
             ),
             AbaNavegacao.TIMELINE to PassoTutorialAssistido(
                 chaveAlvo = "topbar_calendar",
@@ -141,12 +155,12 @@ fun MainNavigationScreen(
             AbaNavegacao.STATS to PassoTutorialAssistido(
                 chaveAlvo = "nav_stats",
                 titulo = "Métricas e Constância",
-                descricao = "Na aba Stats você acompanha sua taxa de conclusão, sequência de dias ativos e distribuição semanal de trabalho."
+                descricao = "Na aba Stats você acompanha sua taxa de conclusão, sequência de dias ativos e distribuição semanal."
             ),
             AbaNavegacao.NOTES to PassoTutorialAssistido(
                 chaveAlvo = "notes_wallet_handle",
-                titulo = "Notas Offline e Central do App",
-                descricao = "Anote orçamentos e medidas mesmo sem internet. Arraste esta aba inferior para cima para buscar atualizações ou rever este guia."
+                titulo = "Notas Offline e Modo de Uso",
+                descricao = "Anote lembretes mesmo sem internet. Arraste esta aba inferior para cima para trocar entre Agenda & Serviços e Entradas & Saídas, buscar atualizações ou rever este guia."
             )
         )
     }
@@ -222,7 +236,7 @@ fun MainNavigationScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
-                            contentDescription = "Adicionar novo serviço",
+                            contentDescription = "Adicionar novo registro",
                             modifier = Modifier.size(26.dp)
                         )
                     }
@@ -377,6 +391,7 @@ fun MainNavigationScreen(
                     uiState = uiState,
                     onAdicionarNota = viewModel::adicionarNota,
                     onExcluirNota = viewModel::excluirNota,
+                    onAlterarModoUso = viewModel::alterarModoUso,
                     onIniciarTutorialAssistido = {
                         passoTutorialIdx = 0
                         abaAtual = AbaNavegacao.DASHBOARD
@@ -390,6 +405,7 @@ fun MainNavigationScreen(
             if (uiState.formulario.aberto) {
                 FormularioServicoSheet(
                     formulario = uiState.formulario,
+                    modoUso = uiState.modoUso,
                     conflitos = uiState.conflitosFormulario,
                     onDismiss = viewModel::fecharFormulario,
                     onAtualizarCampos = viewModel::atualizarCamposFormulario,
