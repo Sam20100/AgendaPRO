@@ -102,71 +102,107 @@ fun MainNavigationScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle(
         minActiveState = Lifecycle.State.RESUMED
     )
+
+    if (!uiState.modoUsoDefinido) {
+        SelecaoModoInicialScreen(
+            onConfirmarModo = viewModel::definirModoInicial
+        )
+        return
+    }
+
+    val ehFinanceiro = uiState.modoUso == ModoUsoApp.FINANCEIRO
+    val abasDisponiveis = remember(ehFinanceiro) {
+        if (ehFinanceiro) {
+            listOf(AbaNavegacao.DASHBOARD, AbaNavegacao.STATS, AbaNavegacao.NOTES)
+        } else {
+            AbaNavegacao.entries
+        }
+    }
+
     var abaAtual by rememberSaveable { mutableStateOf(AbaNavegacao.DASHBOARD) }
     val context = LocalContext.current
     val density = LocalDensity.current
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Controle do Tutorial Assistido (Spotlight tela a tela)
+    LaunchedEffect(ehFinanceiro) {
+        if (ehFinanceiro && abaAtual == AbaNavegacao.TIMELINE) {
+            abaAtual = AbaNavegacao.DASHBOARD
+        }
+    }
+
     var tutorialAtivo by rememberSaveable { mutableStateOf(false) }
     var passoTutorialIdx by rememberSaveable { mutableIntStateOf(0) }
     val alvosTutorial = remember { mutableStateMapOf<String, Rect>() }
 
-    val roteiroTutorial = remember(uiState.modoUso) {
-        val ehFinanceiro = uiState.modoUso == ModoUsoApp.FINANCEIRO
-        listOf(
-            AbaNavegacao.DASHBOARD to PassoTutorialAssistido(
-                chaveAlvo = "dashboard_hoje",
-                titulo = if (ehFinanceiro) "Resumo do Dia e Próximo Lançamento" else "Resumo do Dia e Próximo Horário",
-                descricao = if (ehFinanceiro) {
-                    "Acompanhe em tempo real quantas entradas e saídas já confirmou hoje e qual é o próximo lançamento previsto."
-                } else {
-                    "Acompanhe em tempo real quantos serviços já realizou hoje e qual é o próximo cliente agendado."
-                }
-            ),
-            AbaNavegacao.DASHBOARD to PassoTutorialAssistido(
-                chaveAlvo = "dashboard_financeiro",
-                titulo = if (ehFinanceiro) "Entradas, Saídas e Saldo" else "Receita Confirmada vs. A Confirmar",
-                descricao = if (ehFinanceiro) {
-                    "Veja o total que entrou, o que saiu e o seu saldo líquido da semana e do mês."
-                } else {
-                    "Veja com clareza o valor já confirmado como pago e o saldo previsto dos serviços ainda agendados."
-                }
-            ),
-            AbaNavegacao.DASHBOARD to PassoTutorialAssistido(
-                chaveAlvo = "fab_novo_servico",
-                titulo = if (ehFinanceiro) "Registrar Entrada ou Saída" else "Agendar por Texto ou Voz",
-                descricao = if (ehFinanceiro) {
-                    "Toque no botão + para lançar uma entrada ou saída manualmente ou ditar por voz para a IA preencher data e valor."
-                } else {
-                    "Toque no botão + para cadastrar um serviço manualmente ou ditar por voz para a IA extrair data, hora e valor."
-                }
-            ),
-            AbaNavegacao.TIMELINE to PassoTutorialAssistido(
-                chaveAlvo = "timeline_dias",
-                titulo = "Agenda Rápida em 1 Toque",
-                descricao = "Deslize entre os dias e toque uma única vez em qualquer data para visualizar, confirmar ou editar seus registros."
-            ),
-            AbaNavegacao.TIMELINE to PassoTutorialAssistido(
-                chaveAlvo = "topbar_calendar",
-                titulo = "Sincronização com Google Calendar",
-                descricao = "Importe feriados e compromissos do calendário do Android em modo somente leitura para evitar conflitos de horário."
-            ),
-            AbaNavegacao.STATS to PassoTutorialAssistido(
-                chaveAlvo = "nav_stats",
-                titulo = "Métricas e Constância",
-                descricao = "Na aba Stats você acompanha sua taxa de conclusão, sequência de dias ativos e distribuição semanal."
-            ),
-            AbaNavegacao.NOTES to PassoTutorialAssistido(
-                chaveAlvo = "notes_wallet_handle",
-                titulo = "Notas Offline e Modo de Uso",
-                descricao = "Anote lembretes mesmo sem internet. Arraste esta aba inferior para cima para trocar entre Agenda & Serviços e Entradas & Saídas, buscar atualizações ou rever este guia."
+    val roteiroTutorial = remember(ehFinanceiro) {
+        buildList {
+            add(
+                AbaNavegacao.DASHBOARD to PassoTutorialAssistido(
+                    chaveAlvo = "dashboard_hoje",
+                    titulo = if (ehFinanceiro) "Saldo Líquido e Resumo" else "Resumo do Dia e Próximo Horário",
+                    descricao = if (ehFinanceiro) {
+                        "Acompanhe seu saldo líquido do mês e compare entradas e saídas confirmadas e a confirmar."
+                    } else {
+                        "Acompanhe em tempo real quantos serviços já realizou hoje e qual é o próximo cliente agendado."
+                    }
+                )
             )
-        )
+            add(
+                AbaNavegacao.DASHBOARD to PassoTutorialAssistido(
+                    chaveAlvo = "dashboard_financeiro",
+                    titulo = if (ehFinanceiro) "Fluxo Semanal" else "Receita Confirmada vs. A Confirmar",
+                    descricao = if (ehFinanceiro) {
+                        "Visualize a proporção entre entradas e saídas da semana atual e os lançamentos recentes."
+                    } else {
+                        "Veja com clareza o valor já confirmado como pago e o saldo previsto dos serviços ainda agendados."
+                    }
+                )
+            )
+            add(
+                AbaNavegacao.DASHBOARD to PassoTutorialAssistido(
+                    chaveAlvo = "fab_novo_servico",
+                    titulo = if (ehFinanceiro) "Registrar Entrada ou Saída" else "Agendar por Texto ou Voz",
+                    descricao = if (ehFinanceiro) {
+                        "Toque no botão + para lançar uma entrada ou saída manualmente ou ditar por voz para a IA preencher data e valor."
+                    } else {
+                        "Toque no botão + para cadastrar um serviço manualmente ou ditar por voz para a IA extrair data, hora e valor."
+                    }
+                )
+            )
+            if (!ehFinanceiro) {
+                add(
+                    AbaNavegacao.TIMELINE to PassoTutorialAssistido(
+                        chaveAlvo = "timeline_dias",
+                        titulo = "Agenda Rápida em 1 Toque",
+                        descricao = "Deslize entre os dias e toque uma única vez em qualquer data para visualizar, confirmar ou editar seus registros."
+                    )
+                )
+                add(
+                    AbaNavegacao.TIMELINE to PassoTutorialAssistido(
+                        chaveAlvo = "topbar_calendar",
+                        titulo = "Sincronização com Google Calendar",
+                        descricao = "Importe feriados e compromissos do calendário do Android em modo somente leitura para evitar conflitos de horário."
+                    )
+                )
+            }
+            add(
+                AbaNavegacao.STATS to PassoTutorialAssistido(
+                    chaveAlvo = "nav_stats",
+                    titulo = "Métricas e Constância",
+                    descricao = "Na aba Stats você acompanha sua taxa de conclusão, sequência de dias ativos e distribuição semanal."
+                )
+            )
+            add(
+                AbaNavegacao.NOTES to PassoTutorialAssistido(
+                    chaveAlvo = "notes_wallet_handle",
+                    titulo = "Notas Offline e Modo de Uso",
+                    descricao = "Anote lembretes mesmo sem internet. Arraste esta aba inferior para cima para trocar entre Modo Completo e Dashboard Financeiro, buscar atualizações ou rever este guia."
+                )
+            )
+        }
     }
 
-    // Sincroniza automaticamente a aba exibida com o passo atual do tutorial
-    LaunchedEffect(tutorialAtivo, passoTutorialIdx) {
+    LaunchedEffect(tutorialAtivo, passoTutorialIdx, roteiroTutorial) {
         if (tutorialAtivo && passoTutorialIdx in roteiroTutorial.indices) {
             abaAtual = roteiroTutorial[passoTutorialIdx].first
         }
@@ -257,59 +293,65 @@ fun MainNavigationScreen(
                                 color = BentoWhite
                             )
                             Text(
-                                text = abaAtual.titulo.uppercase(),
+                                text = if (ehFinanceiro && abaAtual == AbaNavegacao.DASHBOARD) {
+                                    "FINANCEIRO"
+                                } else {
+                                    abaAtual.titulo.uppercase()
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = BentoTextSecondary
                             )
                         }
                     },
                     actions = {
-                        Surface(
-                            onClick = { viewModel.sincronizarGoogleCalendarSobDemanda() },
-                            shape = RoundedCornerShape(50),
-                            color = if (uiState.googleCalendarConectado) BentoWhite else BentoSurfaceCard,
-                            border = BorderStroke(
-                                1.dp,
-                                if (uiState.googleCalendarConectado) BentoWhite else BentoBorderSubtle
-                            ),
-                            modifier = Modifier
-                                .padding(end = 12.dp)
-                                .onGloballyPositioned { coords ->
-                                    if (coords.isAttached) {
-                                        alvosTutorial["topbar_calendar"] = coords.boundsInRoot()
+                        if (!ehFinanceiro) {
+                            Surface(
+                                onClick = { viewModel.sincronizarGoogleCalendarSobDemanda() },
+                                shape = RoundedCornerShape(50),
+                                color = if (uiState.googleCalendarConectado) BentoWhite else BentoSurfaceCard,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (uiState.googleCalendarConectado) BentoWhite else BentoBorderSubtle
+                                ),
+                                modifier = Modifier
+                                    .padding(end = 12.dp)
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.isAttached) {
+                                            alvosTutorial["topbar_calendar"] = coords.boundsInRoot()
+                                        }
                                     }
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val corConteudo = if (uiState.googleCalendarConectado) {
-                                    BentoBackgroundOled
-                                } else {
-                                    BentoWhite
-                                }
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val corConteudo = if (uiState.googleCalendarConectado) {
+                                        BentoBackgroundOled
+                                    } else {
+                                        BentoWhite
+                                    }
 
-                                if (uiState.carregandoGoogleCalendar) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp,
+                                    if (uiState.carregandoGoogleCalendar) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = corConteudo
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Sync,
+                                            contentDescription = "Sincronizar Calendário do Sistema (Somente Leitura)",
+                                            tint = corConteudo,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (uiState.googleCalendarConectado) "Calendar OK" else "Calendar",
+                                        style = MaterialTheme.typography.labelMedium,
                                         color = corConteudo
                                     )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Sync,
-                                        contentDescription = "Sincronizar Calendário do Sistema (Somente Leitura)",
-                                        tint = corConteudo,
-                                        modifier = Modifier.size(15.dp)
-                                    )
                                 }
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (uiState.googleCalendarConectado) "Calendar OK" else "Calendar",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = corConteudo
-                                )
                             }
                         }
                     }
@@ -322,7 +364,7 @@ fun MainNavigationScreen(
                         containerColor = BentoBackgroundOled,
                         tonalElevation = 0.dp
                     ) {
-                        AbaNavegacao.entries.forEach { aba ->
+                        abasDisponiveis.forEach { aba ->
                             val selecionada = aba == abaAtual
                             NavigationBarItem(
                                 selected = selecionada,
@@ -368,7 +410,11 @@ fun MainNavigationScreen(
                     uiState = uiState,
                     onAbrirNovoServico = viewModel::abrirFormularioNovoServico,
                     onEditarServico = viewModel::abrirFormularioEdicao,
-                    onAbrirTimeline = { abaAtual = AbaNavegacao.TIMELINE },
+                    onAbrirTimeline = {
+                        if (!ehFinanceiro) {
+                            abaAtual = AbaNavegacao.TIMELINE
+                        }
+                    },
                     onRegistrarAlvoTutorial = { chave, rect -> alvosTutorial[chave] = rect },
                     modifier = contentModifier
                 )
@@ -439,7 +485,6 @@ fun MainNavigationScreen(
             }
         }
 
-        // Camada Superior de Tutorial Assistido (Escurece a tela com destaque Spotlight)
         if (tutorialAtivo) {
             TutorialAssistidoOverlay(
                 passos = roteiroTutorial.map { it.second },
