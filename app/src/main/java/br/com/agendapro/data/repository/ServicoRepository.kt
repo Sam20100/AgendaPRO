@@ -5,6 +5,7 @@ import br.com.agendapro.data.model.OrigemCadastro
 import br.com.agendapro.data.model.ResumoFinanceiro
 import br.com.agendapro.data.model.Servico
 import br.com.agendapro.data.model.StatusServico
+import br.com.agendapro.data.model.TipoLancamento
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -82,6 +83,10 @@ class ServicoRepository(
         var receitaAConfirmarSemana = 0.0
         var receitaConfirmadaMes = 0.0
         var receitaAConfirmarMes = 0.0
+        var saidasConfirmadasSemana = 0.0
+        var saidasAConfirmarSemana = 0.0
+        var saidasConfirmadasMes = 0.0
+        var saidasAConfirmarMes = 0.0
         var totalServicosSemana = 0
         var totalServicosMes = 0
 
@@ -89,6 +94,7 @@ class ServicoRepository(
             val status = servico.statusEnum()
             if (status == StatusServico.CANCELADO) continue
 
+            val ehSaida = servico.ehSaida
             val dataServico = servico.dataExecucao.toDate()
                 .toInstant()
                 .atZone(zone)
@@ -101,19 +107,35 @@ class ServicoRepository(
 
             if (noMesSelecionado) {
                 totalServicosMes += 1
-                if (status == StatusServico.REALIZADO) {
-                    receitaConfirmadaMes += servico.valor
+                if (ehSaida) {
+                    if (status == StatusServico.REALIZADO) {
+                        saidasConfirmadasMes += servico.valor
+                    } else {
+                        saidasAConfirmarMes += servico.valor
+                    }
                 } else {
-                    receitaAConfirmarMes += servico.valor
+                    if (status == StatusServico.REALIZADO) {
+                        receitaConfirmadaMes += servico.valor
+                    } else {
+                        receitaAConfirmarMes += servico.valor
+                    }
                 }
             }
 
             if (naSemanaAtual) {
                 totalServicosSemana += 1
-                if (status == StatusServico.REALIZADO) {
-                    receitaConfirmadaSemana += servico.valor
+                if (ehSaida) {
+                    if (status == StatusServico.REALIZADO) {
+                        saidasConfirmadasSemana += servico.valor
+                    } else {
+                        saidasAConfirmarSemana += servico.valor
+                    }
                 } else {
-                    receitaAConfirmarSemana += servico.valor
+                    if (status == StatusServico.REALIZADO) {
+                        receitaConfirmadaSemana += servico.valor
+                    } else {
+                        receitaAConfirmarSemana += servico.valor
+                    }
                 }
             }
         }
@@ -123,6 +145,10 @@ class ServicoRepository(
             receitaAConfirmarSemana = receitaAConfirmarSemana,
             receitaConfirmadaMes = receitaConfirmadaMes,
             receitaAConfirmarMes = receitaAConfirmarMes,
+            saidasConfirmadasSemana = saidasConfirmadasSemana,
+            saidasAConfirmarSemana = saidasAConfirmarSemana,
+            saidasConfirmadasMes = saidasConfirmadasMes,
+            saidasAConfirmarMes = saidasAConfirmarMes,
             totalServicosSemana = totalServicosSemana,
             totalServicosMes = totalServicosMes
         )
@@ -136,7 +162,8 @@ class ServicoRepository(
         valor: Double,
         concluido: Boolean,
         origem: OrigemCadastro = OrigemCadastro.TEXTO,
-        statusExplicito: StatusServico? = null
+        statusExplicito: StatusServico? = null,
+        tipo: TipoLancamento = TipoLancamento.ENTRADA
     ): Result<String> = runCatching {
         val zone = ZoneId.systemDefault()
         val instantExecucao = dataHora.atZone(zone).toInstant()
@@ -162,6 +189,7 @@ class ServicoRepository(
                 "valor" to valor,
                 "concluido" to concluidoFinal,
                 "status" to statusFinal.name,
+                "tipo" to tipo.name,
                 "origemCadastro" to origem.name,
                 "expiraEm" to timestampExpira,
                 "createdAt" to agora,
@@ -176,6 +204,7 @@ class ServicoRepository(
                     "dataExecucao" to timestampExecucao,
                     "valor" to valor,
                     "concluido" to concluidoFinal,
+                    "status" to statusFinal.name,
                     "origemCadastro" to origem.name,
                     "expiraEm" to timestampExpira,
                     "createdAt" to agora,
@@ -190,6 +219,7 @@ class ServicoRepository(
                 "valor" to valor,
                 "concluido" to concluidoFinal,
                 "status" to statusFinal.name,
+                "tipo" to tipo.name,
                 "origemCadastro" to origem.name,
                 "expiraEm" to timestampExpira,
                 "updatedAt" to agora
@@ -202,6 +232,7 @@ class ServicoRepository(
                     "dataExecucao" to timestampExecucao,
                     "valor" to valor,
                     "concluido" to concluidoFinal,
+                    "status" to statusFinal.name,
                     "origemCadastro" to origem.name,
                     "expiraEm" to timestampExpira,
                     "updatedAt" to agora
