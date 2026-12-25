@@ -167,8 +167,15 @@ fun NotesScreen(
                         )
                     }
                     is EstadoDownloadApk.Concluido -> {
-                        estadoAtualizacao = EstadoAtualizacao.Oculto
                         updateManager.iniciarInstalacaoApk(estado.arquivoApk)
+                            .onSuccess {
+                                estadoAtualizacao = EstadoAtualizacao.Oculto
+                            }
+                            .onFailure { erro ->
+                                estadoAtualizacao = EstadoAtualizacao.Erro(
+                                    "Falha ao abrir instalador: ${erro.localizedMessage ?: erro.message ?: "erro desconhecido"}"
+                                )
+                            }
                     }
                     is EstadoDownloadApk.Falha -> {
                         estadoAtualizacao = EstadoAtualizacao.Erro(estado.mensagem)
@@ -933,4 +940,3 @@ fun NotesScreen(
         }
     }
 }
-
