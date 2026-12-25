@@ -15,6 +15,19 @@ val localProperties = Properties().apply {
 }
 
 val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+val rawGeminiApiKey = (
+    localProperties.getProperty("GEMINI_API_KEY")
+        ?: System.getenv("GEMINI_API_KEY")
+        ?: ""
+    ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+
+val releaseKeystoreFile = rootProject.file("app/agendapro-release.jks")
+val keystorePassword = System.getenv("KEYSTORE_PASSWORD").orEmpty()
+val keyAliasEnv = System.getenv("KEY_ALIAS").orEmpty().ifBlank { "agendapro" }
+val keyPasswordEnv = System.getenv("KEY_PASSWORD").orEmpty()
+val hasReleaseSigning = releaseKeystoreFile.exists() &&
+    keystorePassword.isNotBlank() &&
+    keyPasswordEnv.isNotBlank()
 
 android {
     namespace = "br.com.agendapro"
@@ -25,40 +38,32 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = maxOf(ciRunNumber, 8)
-        versionName = "1.2.5"
+        versionName = "1.2.6"
 
-        buildConfigField(
-            "String",
-            "GEMINI_API_KEY",
-            "\"${localProperties.getProperty("GEMINI_API_KEY", "")}\""
-        )
+        buildConfigField("String", "GEMINI_API_KEY", "\"$rawGeminiApiKey\"")
     }
 
     signingConfigs {
         create("release") {
-            val ksFile = rootProject.file("app/agendapro-release.jks")
-            if (ksFile.exists()) {
-                storeFile = ksFile
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("KEY_ALIAS") ?: "agendapro"
-                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+            if (hasReleaseSigning) {
+                storeFile = releaseKeystoreFile
+                storePassword = keystorePassword
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
             }
         }
     }
 
     buildTypes {
         debug {
-            val ksFile = rootProject.file("app/agendapro-release.jks")
-            if (ksFile.exists()) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            isMinifyEnabled = false
         }
         release {
-            val ksFile = rootProject.file("app/agendapro-release.jks")
-            if (ksFile.exists()) {
+            if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -112,6 +117,6 @@ dependencies {
     implementation("com.google.firebase:firebase-auth-ktx")
     implementation("com.google.firebase:firebase-firestore-ktx")
 
-    // Google AI SDK (Gemini Multimodal)
-    implementation("com.google.ai.client.generativeai:generativeai:0.9.0")
+    // Remova a linha abaixo caso nenhuma classe fora do GeminiAudioParser.kt utilize o SDK
+    // implementation("com.google.ai.client.generativeai:generativeai:0.9.0")
 }
