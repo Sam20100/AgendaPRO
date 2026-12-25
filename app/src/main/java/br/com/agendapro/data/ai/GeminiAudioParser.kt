@@ -23,6 +23,14 @@ class GeminiAudioParser(
     private val context: Context,
     private val apiKey: String = BuildConfig.GEMINI_API_KEY
 ) {
+    companion object {
+        private const val MODEL_NAME = "gemini-3.5-flash-lite"
+        private const val ENDPOINT_URL =
+            "https://generativelanguage.googleapis.com/v1beta/models/$MODEL_NAME:generateContent"
+        private const val MAX_AUDIO_DURATION_MS = 60_000
+        private const val MAX_AUDIO_BYTES = 5L * 1024 * 1024 // 5 MB
+    }
+
     private var mediaRecorder: MediaRecorder? = null
     private var arquivoAudioAtual: File? = null
 
@@ -47,6 +55,7 @@ class GeminiAudioParser(
             setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             setAudioEncodingBitRate(96000)
             setAudioSamplingRate(44100)
+            setMaxDuration(MAX_AUDIO_DURATION_MS)
             setOutputFile(arquivo.absolutePath)
             prepare()
             start()
@@ -94,21 +103,22 @@ class GeminiAudioParser(
         withContext(Dispatchers.IO) {
             val chaveLimpa = apiKey.trim()
             if (chaveLimpa.isBlank()) {
-                throw IllegalStateException(
-                    "Chave GEMINI_API_KEY não configurada."
-                )
+                throw IllegalStateException("Chave GEMINI_API_KEY não configurada.")
             }
 
             try {
-                val bytesAudio = arquivoAudio.readBytes()
-                if (bytesAudio.isEmpty()) {
+                if (!arquivoAudio.exists() || arquivoAudio.length() == 0L) {
                     throw IllegalArgumentException("Áudio gravado está vazio.")
                 }
+                if (arquivoAudio.length() > MAX_AUDIO_BYTES) {
+                    throw IllegalArgumentException("Áudio excede o limite permitido de 5 MB.")
+                }
 
+                val bytesAudio = arquivoAudio.readBytes()
                 val audioBase64 = Base64.encodeToString(bytesAudio, Base64.NO_WRAP)
 
                 val agora = ZonedDateTime.now()
-                val localePtBr = Locale("pt", "BR")
+                val localePtBr = Locale.forLanguageTag("pt-BR")
                 val diaSemanaAtual = agora.dayOfWeek.getDisplayName(TextStyle.FULL, localePtBr)
                 val dataAtual = agora.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
                 val horaAtual = agora.format(DateTimeFormatter.ofPattern("HH:mm:ss"))
@@ -211,12 +221,11 @@ class GeminiAudioParser(
     }
 
     private fun enviarRequisicaoGemini(apiKey: String, jsonBody: String): String {
-        val endpoint =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$apiKey"
-        val url = URL(endpoint)
+        val url = URL(ENDPOINT_URL)
         val connection = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("x-goog-api-key", apiKey)
             connectTimeout = 25_000
             readTimeout = 45_000
             doOutput = true
@@ -288,9 +297,11 @@ class GeminiAudioParser(
         val obj = JSONObject(jsonLimpo)
         val titulo = obj.optString("titulo", "").trim()
         val dataHoraISO = obj.optString("dataHoraISO", "").trim()
-        val valor = obj.optDouble("valor", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
+        val valor = obj.optDouble("valor", 0.0).let {
+            if (it.isNaN() || it.isInfinite() || it < 0.0) 0.0 else it
+        }
         val horarioInferido = obj.optBoolean("horarioInferido", false)
-        val confiancaStr = obj.optString("confiancaExtracao", "MEDIA").uppercase()
+        val confiancaStr = obj.optString("confiancaExtracao", "MEDIA").uppercase(Locale.ROOT)
         val confianca = runCatching { ConfiancaExtracao.valueOf(confiancaStr) }
             .getOrDefault(ConfiancaExtracao.MEDIA)
 
