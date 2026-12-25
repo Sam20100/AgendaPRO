@@ -32,6 +32,7 @@ import java.time.LocalTime
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 
 data class FormularioServicoState(
     val aberto: Boolean = false,
@@ -41,6 +42,7 @@ data class FormularioServicoState(
     val hora: LocalTime = LocalTime.of(9, 0),
     val valorTexto: String = "",
     val concluido: Boolean = false,
+    val status: StatusServico = StatusServico.PENDENTE,
     val tipo: TipoLancamento = TipoLancamento.ENTRADA,
     val origem: OrigemCadastro = OrigemCadastro.TEXTO,
     val gravandoAudio: Boolean = false,
@@ -103,6 +105,27 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
         val salvo = prefs.getString(KEY_MODO_USO, ModoUsoApp.PRESTADOR.name)
         return runCatching { ModoUsoApp.valueOf(salvo ?: ModoUsoApp.PRESTADOR.name) }
             .getOrDefault(ModoUsoApp.PRESTADOR)
+    }
+
+    private fun parseValorMonetario(texto: String): Double? {
+        val limpo = texto
+            .replace("R$", "", ignoreCase = true)
+            .replace("\\s".toRegex(), "")
+            .trim()
+
+        if (limpo.isEmpty()) return 0.0
+
+        val normalizado = when {
+            limpo.contains(",") && limpo.contains(".") -> {
+                limpo.replace(".", "").replace(",", ".")
+            }
+            limpo.contains(",") -> {
+                limpo.replace(",", ".")
+            }
+            else -> limpo
+        }
+
+        return normalizado.toDoubleOrNull()?.takeIf { it >= 0.0 && it.isFinite() }
     }
 
     fun alterarModoUso(modo: ModoUsoApp) {
@@ -298,11 +321,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
         valorAtualizadoTexto: String
     ) {
         val uid = uidAtual ?: return
-        val valorNumerico = valorAtualizadoTexto
-            .replace("R$", "", ignoreCase = true)
-            .replace(" ", "")
-            .replace(",", ".")
-            .toDoubleOrNull() ?: servico.valor
+        val valorNumerico = parseValorMonetario(valorAtualizadoTexto) ?: servico.valor
 
         viewModelScope.launch {
             repository.atualizarStatusServico(
@@ -389,6 +408,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
             aberto = true,
             data = dataRef,
             hora = LocalTime.of(9, 0),
+            status = StatusServico.PENDENTE,
             tipo = TipoLancamento.ENTRADA,
             origem = OrigemCadastro.TEXTO
         )
@@ -403,8 +423,9 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
             titulo = servico.titulo,
             data = dt.toLocalDate(),
             hora = dt.toLocalTime(),
-            valorTexto = if (servico.valor > 0) String.format("%.2f", servico.valor) else "",
+            valorTexto = if (servico.valor > 0) String.format(Locale.US, "%.2f", servico.valor) else "",
             concluido = servico.estaRealizado,
+            status = servico.statusEnum(),
             tipo = servico.tipoEnum(),
             origem = servico.origemEnum()
         )
@@ -518,7 +539,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                     data = dataHoraExtraida.toLocalDate(),
                     hora = dataHoraExtraida.toLocalTime(),
                     valorTexto = if (resultado.valor > 0.0) {
-                        String.format("%.2f", resultado.valor)
+                        String.format(Locale.US, "%.2f", resultado.valor)
                     } else {
                         ""
                     },
@@ -559,27 +580,39 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        val valorNumerico = form.valorTexto
-            .replace("R$", "", ignoreCase = true)
-            .replace(" ", "")
-            .replace(",", ".")
-            .toDoubleOrNull() ?: 0.0
+        val valorNumerico = parseValorMonetario(form.valorTexto)
+        if (valorNumerico == null) {
+            _uiState.update {
+                it.copy(
+                    formulario = form.copy(
+                        erroFormulario = "Valor inválido. Use um número como 150,00 ou 1.250,00."
+                    )
+                )
+            }
+            return
+        }
 
         val dataHoraFinal = LocalDateTime.of(form.data, form.hora)
+        val statusFinal = if (form.idEdicao != null) {
+            form.status
+        } else if (form.concluido) {
+            StatusServico.REALIZADO
+        } else {
+            StatusServico.PENDENTE
+        }
 
         viewModelScope.launch {
-            try {
-                repository.salvarServico(
-                    uid = uid,
-                    idExistente = form.idEdicao,
-                    titulo = form.titulo,
-                    dataHora = dataHoraFinal,
-                    valor = valorNumerico,
-                    concluido = form.concluido,
-                    origem = form.origem,
-                    tipo = form.tipo
-                ).getOrThrow()
-
+            repository.salvarServico(
+                uid = uid,
+                idExistente = form.idEdicao,
+                titulo = form.titulo,
+                dataHora = dataHoraFinal,
+                valor = valorNumerico,
+                concluido = statusFinal == StatusServico.REALIZADO,
+                origem = form.origem,
+                statusExplicito = statusFinal,
+                tipo = form.tipo
+            ).onSuccess {
                 val msgSucesso = when {
                     ehModoFinanceiro && form.tipo == TipoLancamento.SAIDA -> "Saída registrada na agenda."
                     ehModoFinanceiro -> "Entrada registrada na agenda."
@@ -595,7 +628,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                         mensagemFeedback = msgSucesso
                     )
                 }
-            } catch (e: Exception) {
+            }.onFailure { e ->
                 _uiState.update {
                     it.copy(
                         formulario = form.copy(
@@ -610,28 +643,27 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
     fun alternarConclusaoServico(servico: Servico) {
         val uid = uidAtual ?: return
         viewModelScope.launch {
-            runCatching {
-                repository.alternarConclusao(uid, servico.id, !servico.estaRealizado)
-            }.onFailure { erro ->
-                _uiState.update {
-                    it.copy(mensagemFeedback = "Erro ao atualizar status: ${erro.localizedMessage}")
+            repository.alternarConclusao(uid, servico.id, !servico.estaRealizado)
+                .onFailure { erro ->
+                    _uiState.update {
+                        it.copy(mensagemFeedback = "Erro ao atualizar status: ${erro.localizedMessage}")
+                    }
                 }
-            }
         }
     }
 
     fun excluirServico(servico: Servico) {
         val uid = uidAtual ?: return
         viewModelScope.launch {
-            runCatching {
-                repository.excluirServico(uid, servico.id)
-            }.onSuccess {
-                _uiState.update { it.copy(mensagemFeedback = "Registro removido.") }
-            }.onFailure { erro ->
-                _uiState.update {
-                    it.copy(mensagemFeedback = "Erro ao excluir registro: ${erro.localizedMessage}")
+            repository.excluirServico(uid, servico.id)
+                .onSuccess {
+                    _uiState.update { it.copy(mensagemFeedback = "Registro removido.") }
                 }
-            }
+                .onFailure { erro ->
+                    _uiState.update {
+                        it.copy(mensagemFeedback = "Erro ao excluir registro: ${erro.localizedMessage}")
+                    }
+                }
         }
     }
 
@@ -641,26 +673,24 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
         if (textoLimpo.isEmpty()) return
 
         viewModelScope.launch {
-            runCatching {
-                notaRepository.adicionarNota(uid, textoLimpo)
-            }.onFailure { erro ->
-                _uiState.update {
-                    it.copy(mensagemFeedback = "Erro ao salvar nota: ${erro.localizedMessage}")
+            notaRepository.adicionarNota(uid, textoLimpo)
+                .onFailure { erro ->
+                    _uiState.update {
+                        it.copy(mensagemFeedback = "Erro ao salvar nota: ${erro.localizedMessage}")
+                    }
                 }
-            }
         }
     }
 
     fun excluirNota(id: String) {
         val uid = uidAtual ?: return
         viewModelScope.launch {
-            runCatching {
-                notaRepository.excluirNota(uid, id)
-            }.onFailure { erro ->
-                _uiState.update {
-                    it.copy(mensagemFeedback = "Erro ao excluir nota: ${erro.localizedMessage}")
+            notaRepository.excluirNota(uid, id)
+                .onFailure { erro ->
+                    _uiState.update {
+                        it.copy(mensagemFeedback = "Erro ao excluir nota: ${erro.localizedMessage}")
+                    }
                 }
-            }
         }
     }
 
