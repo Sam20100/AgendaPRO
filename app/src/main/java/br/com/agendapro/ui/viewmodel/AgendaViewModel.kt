@@ -232,4 +232,27 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 0f
             } else {
                 servicosValidos.count { it.estaRealizado }.toFloat() / servicosValidos.size.toFloat()
-            
+            }
+
+            val streak = calcularStreakDiasAtivos(servicos, hoje)
+            val distribuicao = calcularDistribuicaoSemanal(servicosValidos, hoje)
+
+            state.copy(
+                carregando = false,
+                todosServicos = servicos,
+                servicosDoDia = servicosDia,
+                resumoFinanceiro = resumo,
+                proximoServicoHoje = proximoHoje,
+                servicosPendentesHoje = pendentesHojeLista.size,
+                servicosConcluidosHoje = concluidosHoje,
+                servicosPendentesTriagemHoje = pendentesHojeLista,
+                densidadeTrimestral = densidade90Dias,
+                taxaConclusaoGeral = taxaConclusao,
+                streakDiasAtivos = streak,
+                distribuicaoSemanal = distribuicao
+            )
+        }
+    }
+
+    private fun calcularStreakDiasAtivos(servicos: List<Servico>, hoje: LocalDate): Int {
+
