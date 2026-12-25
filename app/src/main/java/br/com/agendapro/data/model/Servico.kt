@@ -23,6 +23,16 @@ enum class StatusServico {
     CANCELADO
 }
 
+enum class TipoLancamento {
+    ENTRADA,
+    SAIDA
+}
+
+enum class ModoUsoApp {
+    PRESTADOR,
+    FINANCEIRO
+}
+
 data class Servico(
     @DocumentId
     val id: String = "",
@@ -31,6 +41,7 @@ data class Servico(
     val valor: Double = 0.0,
     val concluido: Boolean = false,
     val status: String = "",
+    val tipo: String = "",
     val origemCadastro: String = OrigemCadastro.TEXTO.name,
     val expiraEm: Timestamp = Timestamp.now()
 ) {
@@ -53,6 +64,14 @@ data class Servico(
         return if (concluido) StatusServico.REALIZADO else StatusServico.PENDENTE
     }
 
+    fun tipoEnum(): TipoLancamento {
+        if (tipo.isNotBlank()) {
+            return runCatching { TipoLancamento.valueOf(tipo) }
+                .getOrDefault(TipoLancamento.ENTRADA)
+        }
+        return TipoLancamento.ENTRADA
+    }
+
     val estaRealizado: Boolean
         get() = statusEnum() == StatusServico.REALIZADO
 
@@ -61,6 +80,12 @@ data class Servico(
 
     val estaCancelado: Boolean
         get() = statusEnum() == StatusServico.CANCELADO
+
+    val ehEntrada: Boolean
+        get() = tipoEnum() == TipoLancamento.ENTRADA
+
+    val ehSaida: Boolean
+        get() = tipoEnum() == TipoLancamento.SAIDA
 }
 
 data class ExtracaoVozResultado(
@@ -85,6 +110,10 @@ data class ResumoFinanceiro(
     val receitaAConfirmarSemana: Double = 0.0,
     val receitaConfirmadaMes: Double = 0.0,
     val receitaAConfirmarMes: Double = 0.0,
+    val saidasConfirmadasSemana: Double = 0.0,
+    val saidasAConfirmarSemana: Double = 0.0,
+    val saidasConfirmadasMes: Double = 0.0,
+    val saidasAConfirmarMes: Double = 0.0,
     val totalServicosSemana: Int = 0,
     val totalServicosMes: Int = 0
 ) {
@@ -93,4 +122,10 @@ data class ResumoFinanceiro(
 
     val receitaMesSelecionado: Double
         get() = receitaConfirmadaMes
+
+    val saldoSemana: Double
+        get() = receitaConfirmadaSemana - saidasConfirmadasSemana
+
+    val saldoMes: Double
+        get() = receitaConfirmadaMes - saidasConfirmadasMes
 }
