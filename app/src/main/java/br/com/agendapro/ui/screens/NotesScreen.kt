@@ -180,7 +180,242 @@ fun NotesScreen(
 
     BoxWithConstraints(
         modifier = modifier
-            .fill
+            .fillMaxSize()
+            .background(BentoBackgroundOled)
+    ) {
+        val alturaTotalPx = with(density) { maxHeight.toPx() }
+        val alturaRecolhidaPx = with(density) { 64.dp.toPx() }
+        val offsetFechadoPx = (alturaTotalPx - alturaRecolhidaPx).coerceAtLeast(0f)
+
+        val offsetY = remember { Animatable(0f) }
+        var jaInicializouPosicao by remember { mutableStateOf(false) }
+        var ultimoDeltaArraste by remember { mutableFloatStateOf(0f) }
+
+        LaunchedEffect(offsetFechadoPx) {
+            if (offsetFechadoPx > 0f) {
+                if (!jaInicializouPosicao) {
+                    offsetY.snapTo(offsetFechadoPx)
+                    jaInicializouPosicao = true
+                } else if (offsetY.value > offsetFechadoPx) {
+                    offsetY.snapTo(offsetFechadoPx)
+                }
+            }
+        }
+
+        val deslocamentoAtualPx = if (!jaInicializouPosicao) offsetFechadoPx else offsetY.value
+        val progressoAbertura = if (offsetFechadoPx > 0f) {
+            (1f - (deslocamentoAtualPx / offsetFechadoPx)).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val estaAberto = progressoAbertura > 0.5f
+
+        fun abrirCartao() {
+            scope.launch {
+                offsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                )
+            }
+        }
+
+        fun fecharCartao() {
+            scope.launch {
+                offsetY.animateTo(
+                    targetValue = offsetFechadoPx,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                )
+            }
+        }
+
+        fun finalizarGestoArraste() {
+            val deveAbrir = when {
+                ultimoDeltaArraste < -2f && progressoAbertura > 0.12f -> true
+                ultimoDeltaArraste > 2f && progressoAbertura < 0.88f -> false
+                else -> progressoAbertura >= 0.5f
+            }
+            ultimoDeltaArraste = 0f
+            if (deveAbrir) abrirCartao() else fecharCartao()
+        }
+
+        val nestedScrollWallet = remember(offsetFechadoPx) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    val deltaY = available.y
+                    if (deltaY < 0f && offsetY.value > 0f) {
+                        val novo = (offsetY.value + deltaY).coerceIn(0f, offsetFechadoPx)
+                        val consumido = novo - offsetY.value
+                        ultimoDeltaArraste = deltaY
+                        scope.launch { offsetY.snapTo(novo) }
+                        return Offset(0f, consumido)
+                    }
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource
+                ): Offset {
+                    val deltaY = available.y
+                    if (deltaY > 0f && source == NestedScrollSource.UserInput) {
+                        val novo = (offsetY.value + deltaY).coerceIn(0f, offsetFechadoPx)
+                        val consumido = novo - offsetY.value
+                        ultimoDeltaArraste = deltaY
+                        scope.launch { offsetY.snapTo(novo) }
+                        return Offset(0f, consumido)
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (offsetY.value > 0f && offsetY.value < offsetFechadoPx) {
+                        finalizarGestoArraste()
+                        return available
+                    }
+                    return Velocity.Zero
+                }
+            }
+        }
+
+        // Camada 1: Lista principal de Notas Rápidas
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 16.dp,
+                bottom = 84.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                BentoCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "CAPTURA RÁPIDA DE CAMPO",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = BentoTextSecondary
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = rascunhoNota,
+                        onValueChange = { rascunhoNota = it },
+                        placeholder = {
+                            Text(
+                                text = "Anote materiais, medidas ou orçamentos...",
+                                color = BentoTextMuted
+                            )
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = BentoWhite,
+                            unfocusedBorderColor = BentoBorderSubtle,
+                            focusedTextColor = BentoWhite,
+                            unfocusedTextColor = BentoWhite,
+                            cursorColor = BentoWhite,
+                            focusedContainerColor = BentoBackgroundOled,
+                            unfocusedContainerColor = BentoBackgroundOled
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 4
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Button(
+                            onClick = {
+                                if (rascunhoNota.isNotBlank()) {
+                                    onAdicionarNota(rascunhoNota)
+                                    rascunhoNota = ""
+                                }
+                            },
+                            enabled = rascunhoNota.isNotBlank(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BentoWhite,
+                                contentColor = BentoBackgroundOled,
+                                disabledContainerColor = BentoBorderSubtle,
+                                disabledContentColor = BentoTextMuted
+                            )
+                        ) {
+                            Icon(
+                                Icons.Default.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Salvar Nota")
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "${uiState.notasRapidas.size} lembrete(s) salvo(s)",
+                    style = TabularLabelStyle.copy(color = BentoTextSecondary)
+                )
+            }
+
+            if (uiState.notasRapidas.isEmpty()) {
+                item {
+                    BentoCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Nenhuma nota rápida registrada.",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = BentoWhite
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Suas notas funcionam offline e sincronizam com o Firestore quando houver rede.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BentoTextSecondary
+                        )
+                    }
+                }
+            } else {
+                items(uiState.notasRapidas, key = { it.id }) { nota ->
+                    BentoCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = nota.toLocalDateTime().format(formatoDataHora),
+                                    style = TabularLabelStyle.copy(color = BentoTextSecondary)
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = nota.conteudo,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = BentoWhite
+                                )
+                            }
+
+                            IconButton(onClick = { onExcluirNota(nota.id) }) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = "Excluir nota",
+                                    tint = BentoErrorAccent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Camada 2: Cartão Deslizável Contínuo (Arrastar para cima abre, arrastar para baixo fecha)
         Surface(
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
@@ -698,3 +933,4 @@ fun NotesScreen(
         }
     }
 }
+
