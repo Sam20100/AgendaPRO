@@ -88,6 +88,8 @@ fun FormularioServicoSheet(
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val ehModoFinanceiro = modoUso == ModoUsoApp.FINANCEIRO
+    val formatoData = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+    val formatoHora = DateTimeFormatter.ofPattern("HH:mm")
 
     val corMicrofone by animateColorAsState(
         targetValue = if (formulario.gravandoAudio) BentoWhite else BentoSurfacePressed,
@@ -243,7 +245,7 @@ fun FormularioServicoSheet(
                             tint = corConteudoMicrofone
                         )
                         Spacer(Modifier.width(10.dp))
-                                                Text(
+                        Text(
                             text = when {
                                 formulario.gravandoAudio -> "Gravando... solte para preencher"
                                 ehModoFinanceiro -> "Segure para ditar (ex.: Recebi 1200 dia 5)"
@@ -255,3 +257,203 @@ fun FormularioServicoSheet(
                     }
                 }
             }
+
+            if (formulario.confiancaIA != null || formulario.horarioInferidoPelaIA) {
+                val textoConfianca = when (formulario.confiancaIA) {
+                    ConfiancaExtracao.ALTA -> "Extração por voz com alta confiança."
+                    ConfiancaExtracao.MEDIA -> "Revise os dados extraídos pela IA antes de salvar."
+                    ConfiancaExtracao.BAIXA -> "Baixa confiança na extração. Confira todos os campos."
+                    null -> ""
+                }
+                Text(
+                    text = if (formulario.horarioInferidoPelaIA) {
+                        "$textoConfianca Horário sugerido automaticamente.".trim()
+                    } else {
+                        textoConfianca
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BentoTextSecondary
+                )
+            }
+
+            // Descrição / Título
+            OutlinedTextField(
+                value = formulario.titulo,
+                onValueChange = { onAtualizarCampos(it, null, null, null, null) },
+                label = { Text(if (ehModoFinanceiro) "Descrição do lançamento" else "Descrição do serviço") },
+                placeholder = {
+                    Text(
+                        text = if (ehModoFinanceiro) "Ex.: Pagamento cliente" else "Ex.: Manutenção elétrica",
+                        color = BentoTextMuted
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = inputColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Valor
+            OutlinedTextField(
+                value = formulario.valorTexto,
+                onValueChange = { onAtualizarCampos(null, null, null, it, null) },
+                label = { Text("Valor (R$)") },
+                placeholder = { Text("0,00", color = BentoTextMuted) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                shape = RoundedCornerShape(16.dp),
+                colors = inputColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Seletores de Data e Hora
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        DatePickerDialog(
+                            context,
+                            { _, year, month, dayOfMonth ->
+                                onAtualizarCampos(
+                                    null,
+                                    LocalDate.of(year, month + 1, dayOfMonth),
+                                    null,
+                                    null,
+                                    null
+                                )
+                            },
+                            formulario.data.year,
+                            formulario.data.monthValue - 1,
+                            formulario.data.dayOfMonth
+                        ).show()
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, BentoBorderSubtle),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CalendarMonth,
+                        contentDescription = null,
+                        tint = BentoWhite,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = formulario.data.format(formatoData),
+                        style = TabularBodyStyle,
+                        color = BentoWhite
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        TimePickerDialog(
+                            context,
+                            { _, hourOfDay, minute ->
+                                onAtualizarCampos(
+                                    null,
+                                    null,
+                                    LocalTime.of(hourOfDay, minute),
+                                    null,
+                                    null
+                                )
+                            },
+                            formulario.hora.hour,
+                            formulario.hora.minute,
+                            true
+                        ).show()
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, BentoBorderSubtle),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = null,
+                        tint = BentoWhite,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = formulario.hora.format(formatoHora),
+                        style = TabularBodyStyle,
+                        color = BentoWhite
+                    )
+                }
+            }
+
+            // Aviso de conflitos com o calendário do sistema
+            if (conflitos.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = BentoErrorSoft,
+                    border = BorderStroke(1.dp, BentoErrorAccent),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = BentoErrorAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Conflito com ${conflitos.size} evento(s) no calendário neste horário.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BentoErrorAccent
+                        )
+                    }
+                }
+            }
+
+            // Erro de validação do formulário
+            if (!formulario.erroFormulario.isNullOrBlank()) {
+                Text(
+                    text = formulario.erroFormulario,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BentoErrorAccent
+                )
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            // Botões de Ação
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, BentoBorderSubtle),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Cancelar", color = BentoTextSecondary)
+                }
+
+                Button(
+                    onClick = onConfirmarSalvar,
+                    enabled = !formulario.processandoIA && !formulario.gravandoAudio,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BentoWhite,
+                        contentColor = BentoBackgroundOled,
+                        disabledContainerColor = BentoBorderSubtle,
+                        disabledContentColor = BentoTextMuted
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Salvar", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
