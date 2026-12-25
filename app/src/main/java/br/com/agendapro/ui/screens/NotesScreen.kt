@@ -1,5 +1,8 @@
 package br.com.agendapro.ui.screens
 
+
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -190,12 +193,14 @@ fun NotesScreen(
             .fillMaxSize()
             .background(BentoBackgroundOled)
     ) {
+        
         val alturaTotalPx = with(density) { maxHeight.toPx() }
         val alturaRecolhidaPx = with(density) { 64.dp.toPx() }
         val offsetFechadoPx = (alturaTotalPx - alturaRecolhidaPx).coerceAtLeast(0f)
 
         val offsetY = remember { Animatable(0f) }
         var jaInicializouPosicao by remember { mutableStateOf(false) }
+        var iniciouAbertoNoGesto by remember { mutableStateOf(false) }
         var ultimoDeltaArraste by remember { mutableFloatStateOf(0f) }
 
         LaunchedEffect(offsetFechadoPx) {
@@ -217,11 +222,16 @@ fun NotesScreen(
         }
         val estaAberto = progressoAbertura > 0.5f
 
+        val animSpecSemMola = spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        )
+
         fun abrirCartao() {
             scope.launch {
                 offsetY.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                    animationSpec = animSpecSemMola
                 )
             }
         }
@@ -230,21 +240,73 @@ fun NotesScreen(
             scope.launch {
                 offsetY.animateTo(
                     targetValue = offsetFechadoPx,
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
+                    animationSpec = animSpecSemMola
                 )
             }
         }
 
-        fun finalizarGestoArraste() {
+        fun finalizarGestoArraste(velocidadeY: Float = 0f) {
             val deveAbrir = when {
-                ultimoDeltaArraste < -2f && progressoAbertura > 0.12f -> true
-                ultimoDeltaArraste > 2f && progressoAbertura < 0.88f -> false
-                else -> progressoAbertura >= 0.5f
+                // Gestos rápidos (fling) têm prioridade imediata
+                velocidadeY < -350f -> true
+                velocidadeY > 350f -> false
+                // Se começou fechado, basta puxar ~15% (ou > 6% com intenção para cima)
+                !iniciouAbertoNoGesto -> progressoAbertura >= 0.15f ||
+                    (ultimoDeltaArraste < -0.5f && progressoAbertura > 0.06f)
+                // Se começou aberto, basta descer ~15% (ou > 6% com intenção para baixo)
+                else -> progressoAbertura > 0.85f &&
+                    !(ultimoDeltaArraste > 0.5f && progressoAbertura < 0.94f)
             }
             ultimoDeltaArraste = 0f
             if (deveAbrir) abrirCartao() else fecharCartao()
         }
 
+        val nestedScrollWallet = remember(offsetFechadoPx) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    val deltaY = available.y
+                    if (deltaY < 0f && offsetY.value > 0f) {
+                        if (offsetY.value >= offsetFechadoPx - 1f) {
+                            iniciouAbertoNoGesto = false
+                        }
+                        val novo = (offsetY.value + deltaY).coerceIn(0f, offsetFechadoPx)
+                        val consumido = novo - offsetY.value
+                        ultimoDeltaArraste = deltaY
+                        scope.launch { offsetY.snapTo(novo) }
+                        return Offset(0f, consumido)
+                    }
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource
+                ): Offset {
+                    val deltaY = available.y
+                    if (deltaY > 0f && source == NestedScrollSource.UserInput) {
+                        if (offsetY.value <= 1f) {
+                            iniciouAbertoNoGesto = true
+                        }
+                        val novo = (offsetY.value + deltaY).coerceIn(0f, offsetFechadoPx)
+                        val consumido = novo - offsetY.value
+                        ultimoDeltaArraste = deltaY
+                        scope.launch { offsetY.snapTo(novo) }
+                        return Offset(0f, consumido)
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (offsetY.value > 0f && offsetY.value < offsetFechadoPx) {
+                        finalizarGestoArraste(velocidadeY = available.y)
+                        return available
+                    }
+                    return Velocity.Zero
+                }
+            }
+        }
+        
         val nestedScrollWallet = remember(offsetFechadoPx) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
