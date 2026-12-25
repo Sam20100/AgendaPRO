@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Schedule
@@ -47,6 +49,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import br.com.agendapro.data.model.ConfiancaExtracao
 import br.com.agendapro.data.model.EventoCalendarioExterno
+import br.com.agendapro.data.model.ModoUsoApp
+import br.com.agendapro.data.model.TipoLancamento
 import br.com.agendapro.ui.theme.BentoBackgroundOled
 import br.com.agendapro.ui.theme.BentoBorderSubtle
 import br.com.agendapro.ui.theme.BentoErrorAccent
@@ -66,13 +70,15 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun FormularioServicoSheet(
     formulario: FormularioServicoState,
+    modoUso: ModoUsoApp,
     conflitos: List<EventoCalendarioExterno>,
     onDismiss: () -> Unit,
     onAtualizarCampos: (
         titulo: String?,
         data: LocalDate?,
         hora: LocalTime?,
-        valorTexto: String?
+        valorTexto: String?,
+        tipo: TipoLancamento?
     ) -> Unit,
     onSolicitarPermissaoAudio: () -> Boolean,
     onIniciarGravacao: () -> Unit,
@@ -81,6 +87,7 @@ fun FormularioServicoSheet(
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val ehModoFinanceiro = modoUso == ModoUsoApp.FINANCEIRO
 
     val corMicrofone by animateColorAsState(
         targetValue = if (formulario.gravandoAudio) BentoWhite else BentoSurfacePressed,
@@ -115,11 +122,83 @@ fun FormularioServicoSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = if (formulario.idEdicao == null) "Novo Serviço" else "Editar Serviço",
+                text = when {
+                    ehModoFinanceiro && formulario.idEdicao == null -> "Novo Lançamento"
+                    ehModoFinanceiro -> "Editar Lançamento"
+                    formulario.idEdicao == null -> "Novo Serviço"
+                    else -> "Editar Serviço"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 color = BentoWhite,
                 fontWeight = FontWeight.Bold
             )
+
+            // Seletor rápido de Entrada / Saída no modo Financeiro
+            if (ehModoFinanceiro) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val entradaSelecionada = formulario.tipo == TipoLancamento.ENTRADA
+                    val saidaSelecionada = formulario.tipo == TipoLancamento.SAIDA
+
+                    Surface(
+                        onClick = { onAtualizarCampos(null, null, null, null, TipoLancamento.ENTRADA) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (entradaSelecionada) BentoWhite else BentoBackgroundOled,
+                        border = BorderStroke(1.dp, if (entradaSelecionada) BentoWhite else BentoBorderSubtle),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ArrowUpward,
+                                contentDescription = null,
+                                tint = if (entradaSelecionada) BentoBackgroundOled else BentoTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Entrada",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (entradaSelecionada) FontWeight.Bold else FontWeight.Normal,
+                                color = if (entradaSelecionada) BentoBackgroundOled else BentoTextSecondary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { onAtualizarCampos(null, null, null, null, TipoLancamento.SAIDA) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (saidaSelecionada) BentoErrorSoft else BentoBackgroundOled,
+                        border = BorderStroke(1.dp, if (saidaSelecionada) BentoErrorAccent else BentoBorderSubtle),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ArrowDownward,
+                                contentDescription = null,
+                                tint = if (saidaSelecionada) BentoErrorAccent else BentoTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Saída",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (saidaSelecionada) FontWeight.Bold else FontWeight.Normal,
+                                color = if (saidaSelecionada) BentoErrorAccent else BentoTextSecondary
+                            )
+                        }
+                    }
+                }
+            }
 
             // Botão Press-and-Hold de Entrada por Voz (Gemini 2.5 Flash)
             Surface(
@@ -165,229 +244,5 @@ fun FormularioServicoSheet(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = if (formulario.gravandoAudio) {
-                                "Gravando... solte para preencher"
-                            } else {
-                                "Segure para ditar (ex.: Troca de chuveiro amanhã 15h por 180 reais)"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = corConteudoMicrofone
-                        )
-                    }
-                }
-            }
-
-            // Indicadores de revisão quando preenchido por IA
-            formulario.confiancaIA?.let { confianca ->
-                val textoConfianca = when (confianca) {
-                    ConfiancaExtracao.ALTA -> "Confiança da IA: ALTA"
-                    ConfiancaExtracao.MEDIA -> "Confiança da IA: MÉDIA — revise os campos"
-                    ConfiancaExtracao.BAIXA -> "Confiança da IA: BAIXA — verifique atentamente"
-                }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = BentoBackgroundOled,
-                    border = BorderStroke(1.dp, BentoBorderSubtle),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "$textoConfianca (dados ainda não salvos)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = BentoWhite
-                        )
-                        if (formulario.horarioInferidoPelaIA) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "Atenção: o horário foi inferido automaticamente porque não foi mencionado.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = BentoTextSecondary
-                            )
-                        }
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = formulario.titulo,
-                onValueChange = { onAtualizarCampos(it, null, null, null) },
-                label = { Text("Descrição do serviço") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = inputColors,
-                singleLine = false,
-                maxLines = 3
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        DatePickerDialog(
-                            context,
-                            { _, year, month, dayOfMonth ->
-                                onAtualizarCampos(
-                                    null,
-                                    LocalDate.of(year, month + 1, dayOfMonth),
-                                    null,
-                                    null
-                                )
-                            },
-                            formulario.data.year,
-                            formulario.data.monthValue - 1,
-                            formulario.data.dayOfMonth
-                        ).show()
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, BentoBorderSubtle),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = BentoBackgroundOled,
-                        contentColor = BentoWhite
-                    ),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        Icons.Default.CalendarMonth,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = formulario.data.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")),
-                        style = TabularBodyStyle
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        TimePickerDialog(
-                            context,
-                            { _, hourOfDay, minute ->
-                                onAtualizarCampos(
-                                    null,
-                                    null,
-                                    LocalTime.of(hourOfDay, minute),
-                                    null
-                                )
-                            },
-                            formulario.hora.hour,
-                            formulario.hora.minute,
-                            true
-                        ).show()
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, BentoBorderSubtle),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = BentoBackgroundOled,
-                        contentColor = BentoWhite
-                    ),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        Icons.Default.Schedule,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = formulario.hora.format(DateTimeFormatter.ofPattern("HH:mm")),
-                        style = TabularBodyStyle
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = formulario.valorTexto,
-                onValueChange = { onAtualizarCampos(null, null, null, it) },
-                label = { Text("Valor (R$)") },
-                placeholder = { Text("0,00", color = BentoTextMuted) },
-                textStyle = TabularBodyStyle,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                shape = RoundedCornerShape(16.dp),
-                colors = inputColors,
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-
-            // Alerta de conflito com Google Calendar (validação somente leitura)
-            if (conflitos.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = BentoErrorSoft,
-                    border = BorderStroke(1.dp, BentoErrorAccent.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = BentoErrorAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Conflito / Feriado detectado no Google Calendar:",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = BentoErrorAccent
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        conflitos.forEach { ev ->
-                            Text(
-                                text = "• ${ev.titulo}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = BentoWhite
-                            )
-                        }
-                    }
-                }
-            }
-
-            formulario.erroFormulario?.let { erro ->
-                Text(
-                    text = erro,
-                    color = BentoErrorAccent,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, BentoBorderSubtle),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = BentoBackgroundOled,
-                        contentColor = BentoTextSecondary
-                    ),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Cancelar")
-                }
-
-                Button(
-                    onClick = onConfirmarSalvar,
-                    enabled = !formulario.processandoIA && !formulario.gravandoAudio,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = BentoWhite,
-                        contentColor = BentoBackgroundOled,
-                        disabledContainerColor = BentoBorderSubtle,
-                        disabledContentColor = BentoTextMuted
-                    ),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Confirmar e Salvar", fontWeight = FontWeight.Bold)
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
-        }
-    }
-}
+                            text = when {
+                               
