@@ -1,5 +1,6 @@
 package br.com.agendapro.data.update
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -66,7 +67,6 @@ class AppUpdateManager(private val context: Context) {
             for (arquivo in arquivos) {
                 if (!arquivo.isFile) continue
 
-                // Remove downloads parciais interrompidos
                 if (arquivo.name.endsWith(".tmp", ignoreCase = true)) {
                     arquivo.delete()
                     continue
@@ -75,7 +75,6 @@ class AppUpdateManager(private val context: Context) {
                 if (arquivo.name.endsWith(".apk", ignoreCase = true)) {
                     val info = obterPackageArchiveInfoCompat(packageManager, arquivo.absolutePath)
                     if (info == null) {
-                        // Arquivo corrompido ou inválido
                         arquivo.delete()
                         continue
                     }
@@ -83,7 +82,6 @@ class AppUpdateManager(private val context: Context) {
                     val mesmoApp = info.packageName == BuildConfig.APPLICATION_ID
                     val versaoArquivo = PackageInfoCompat.getLongVersionCode(info)
 
-                    // Exclui qualquer APK que não seja do app ou cuja versão já tenha sido instalada/superada
                     if (!mesmoApp || versaoArquivo <= versionCodeInstalado) {
                         arquivo.delete()
                     }
@@ -255,7 +253,11 @@ class AppUpdateManager(private val context: Context) {
         }
     }
 
-    fun iniciarInstalacaoApk(arquivoApk: File) {
+    fun iniciarInstalacaoApk(arquivoApk: File): Result<Unit> = runCatching {
+        if (!arquivoApk.exists() || arquivoApk.length() == 0L) {
+            error("Arquivo de instalação ausente ou vazio.")
+        }
+
         val uriSegura: Uri = FileProvider.getUriForFile(
             context,
             "${BuildConfig.APPLICATION_ID}.fileprovider",
@@ -264,7 +266,9 @@ class AppUpdateManager(private val context: Context) {
 
         val intentInstalacao = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uriSegura, "application/vnd.android.package-archive")
+            clipData = ClipData.newRawUri("AgendaPRO Update", uriSegura)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(intentInstalacao)
