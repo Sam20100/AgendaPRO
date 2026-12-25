@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.agendapro.BuildConfig
+import br.com.agendapro.data.model.ModoUsoApp
 import br.com.agendapro.data.update.AppUpdateManager
 import br.com.agendapro.data.update.EstadoDownloadApk
 import br.com.agendapro.data.update.ResultadoConsultaUpdate
@@ -119,6 +120,7 @@ fun NotesScreen(
     uiState: AgendaUiState,
     onAdicionarNota: (String) -> Unit,
     onExcluirNota: (String) -> Unit,
+    onAlterarModoUso: (ModoUsoApp) -> Unit = {},
     onIniciarTutorialAssistido: () -> Unit = {},
     onRegistrarAlvoTutorial: (String, Rect) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
@@ -178,241 +180,7 @@ fun NotesScreen(
 
     BoxWithConstraints(
         modifier = modifier
-            .fillMaxSize()
-            .background(BentoBackgroundOled)
-    ) {
-        val alturaTotalPx = with(density) { maxHeight.toPx() }
-        val alturaRecolhidaPx = with(density) { 64.dp.toPx() }
-        val offsetFechadoPx = (alturaTotalPx - alturaRecolhidaPx).coerceAtLeast(0f)
-
-        val offsetY = remember { Animatable(0f) }
-        var jaInicializouPosicao by remember { mutableStateOf(false) }
-        var ultimoDeltaArraste by remember { mutableFloatStateOf(0f) }
-
-        LaunchedEffect(offsetFechadoPx) {
-            if (offsetFechadoPx > 0f) {
-                if (!jaInicializouPosicao) {
-                    offsetY.snapTo(offsetFechadoPx)
-                    jaInicializouPosicao = true
-                } else if (offsetY.value > offsetFechadoPx) {
-                    offsetY.snapTo(offsetFechadoPx)
-                }
-            }
-        }
-
-        val deslocamentoAtualPx = if (!jaInicializouPosicao) offsetFechadoPx else offsetY.value
-        val progressoAbertura = if (offsetFechadoPx > 0f) {
-            (1f - (deslocamentoAtualPx / offsetFechadoPx)).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val estaAberto = progressoAbertura > 0.5f
-
-        fun abrirCartao() {
-            scope.launch {
-                offsetY.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
-                )
-            }
-        }
-
-        fun fecharCartao() {
-            scope.launch {
-                offsetY.animateTo(
-                    targetValue = offsetFechadoPx,
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
-                )
-            }
-        }
-
-        fun finalizarGestoArraste() {
-            val deveAbrir = when {
-                ultimoDeltaArraste < -2f && progressoAbertura > 0.12f -> true
-                ultimoDeltaArraste > 2f && progressoAbertura < 0.88f -> false
-                else -> progressoAbertura >= 0.5f
-            }
-            ultimoDeltaArraste = 0f
-            if (deveAbrir) abrirCartao() else fecharCartao()
-        }
-
-        val nestedScrollWallet = remember(offsetFechadoPx) {
-            object : NestedScrollConnection {
-                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    val deltaY = available.y
-                    if (deltaY < 0f && offsetY.value > 0f) {
-                        val novo = (offsetY.value + deltaY).coerceIn(0f, offsetFechadoPx)
-                        val consumido = novo - offsetY.value
-                        ultimoDeltaArraste = deltaY
-                        scope.launch { offsetY.snapTo(novo) }
-                        return Offset(0f, consumido)
-                    }
-                    return Offset.Zero
-                }
-
-                override fun onPostScroll(
-                    consumed: Offset,
-                    available: Offset,
-                    source: NestedScrollSource
-                ): Offset {
-                    val deltaY = available.y
-                    if (deltaY > 0f && source == NestedScrollSource.UserInput) {
-                        val novo = (offsetY.value + deltaY).coerceIn(0f, offsetFechadoPx)
-                        val consumido = novo - offsetY.value
-                        ultimoDeltaArraste = deltaY
-                        scope.launch { offsetY.snapTo(novo) }
-                        return Offset(0f, consumido)
-                    }
-                    return Offset.Zero
-                }
-
-                override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (offsetY.value > 0f && offsetY.value < offsetFechadoPx) {
-                        finalizarGestoArraste()
-                        return available
-                    }
-                    return Velocity.Zero
-                }
-            }
-        }
-
-        // Camada 1: Lista principal de Notas Rápidas
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 16.dp,
-                bottom = 84.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                BentoCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "CAPTURA RÁPIDA DE CAMPO",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = BentoTextSecondary
-                    )
-                    Spacer(Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = rascunhoNota,
-                        onValueChange = { rascunhoNota = it },
-                        placeholder = {
-                            Text(
-                                text = "Anote materiais, medidas ou orçamentos...",
-                                color = BentoTextMuted
-                            )
-                        },
-                        shape = RoundedCornerShape(18.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = BentoWhite,
-                            unfocusedBorderColor = BentoBorderSubtle,
-                            focusedTextColor = BentoWhite,
-                            unfocusedTextColor = BentoWhite,
-                            cursorColor = BentoWhite,
-                            focusedContainerColor = BentoBackgroundOled,
-                            unfocusedContainerColor = BentoBackgroundOled
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 2,
-                        maxLines = 4
-                    )
-
-                    Spacer(Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        Button(
-                            onClick = {
-                                if (rascunhoNota.isNotBlank()) {
-                                    onAdicionarNota(rascunhoNota)
-                                    rascunhoNota = ""
-                                }
-                            },
-                            enabled = rascunhoNota.isNotBlank(),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = BentoWhite,
-                                contentColor = BentoBackgroundOled,
-                                disabledContainerColor = BentoBorderSubtle,
-                                disabledContentColor = BentoTextMuted
-                            )
-                        ) {
-                            Icon(
-                                Icons.Default.Add,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Salvar Nota")
-                        }
-                    }
-                }
-            }
-
-            item {
-                Text(
-                    text = "${uiState.notasRapidas.size} lembrete(s) salvo(s)",
-                    style = TabularLabelStyle.copy(color = BentoTextSecondary)
-                )
-            }
-
-            if (uiState.notasRapidas.isEmpty()) {
-                item {
-                    BentoCard(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "Nenhuma nota rápida registrada.",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = BentoWhite
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Suas notas funcionam offline e sincronizam com o Firestore quando houver rede.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = BentoTextSecondary
-                        )
-                    }
-                }
-            } else {
-                items(uiState.notasRapidas, key = { it.id }) { nota ->
-                    BentoCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = nota.toLocalDateTime().format(formatoDataHora),
-                                    style = TabularLabelStyle.copy(color = BentoTextSecondary)
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = nota.conteudo,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = BentoWhite
-                                )
-                            }
-
-                            IconButton(onClick = { onExcluirNota(nota.id) }) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "Excluir nota",
-                                    tint = BentoErrorAccent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+            .fill
         // Camada 2: Cartão Deslizável Contínuo (Arrastar para cima abre, arrastar para baixo fecha)
         Surface(
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
@@ -565,7 +333,8 @@ fun NotesScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "• Separação entre Receita Confirmada (paga) e Receita a Confirmar.\n" +
+                            text = "• Dois modos de uso: Agenda & Serviços e Entradas & Saídas.\n" +
+                                "• Separação entre Receita Confirmada (paga) e Receita a Confirmar.\n" +
                                 "• Triagem diária ao abrir o app com gestos para Realizado / Não realizado.\n" +
                                 "• Autoatualização segura em cache privado com limpeza automática de APKs.",
                             style = MaterialTheme.typography.bodySmall,
@@ -574,7 +343,80 @@ fun NotesScreen(
                         )
                     }
 
-                    // Card 2: Tutorial Assistido Interativo
+                    // Card 2: Modo de Uso do Aplicativo
+                    BentoCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "MODO DE USO DO APLICATIVO",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BentoTextSecondary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (uiState.modoUso == ModoUsoApp.FINANCEIRO) {
+                                "Foco em entradas, saídas e saldo líquido por data."
+                            } else {
+                                "Foco em agendamento de serviços e clientes."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BentoTextSecondary
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val prestadorAtivo = uiState.modoUso == ModoUsoApp.PRESTADOR
+                            val financeiroAtivo = uiState.modoUso == ModoUsoApp.FINANCEIRO
+
+                            Surface(
+                                onClick = { onAlterarModoUso(ModoUsoApp.PRESTADOR) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (prestadorAtivo) BentoWhite else BentoBackgroundOled,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (prestadorAtivo) BentoWhite else BentoBorderSubtle
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 11.dp, horizontal = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Agenda & Serviços",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (prestadorAtivo) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (prestadorAtivo) BentoBackgroundOled else BentoTextSecondary
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = { onAlterarModoUso(ModoUsoApp.FINANCEIRO) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (financeiroAtivo) BentoWhite else BentoBackgroundOled,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (financeiroAtivo) BentoWhite else BentoBorderSubtle
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 11.dp, horizontal = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Entradas & Saídas",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (financeiroAtivo) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (financeiroAtivo) BentoBackgroundOled else BentoTextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Card 3: Tutorial Assistido Interativo
                     BentoCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -628,7 +470,7 @@ fun NotesScreen(
                         }
                     }
 
-                    // Card 3: Créditos e Privacidade
+                    // Card 4: Créditos e Privacidade
                     BentoCard(modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
