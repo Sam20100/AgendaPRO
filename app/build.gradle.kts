@@ -38,7 +38,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = maxOf(ciRunNumber, 8)
-        versionName = "1.2.8"
+        versionName = "1.2.9"
 
         buildConfigField("String", "GEMINI_API_KEY", "\"$rawGeminiApiKey\"")
     }
