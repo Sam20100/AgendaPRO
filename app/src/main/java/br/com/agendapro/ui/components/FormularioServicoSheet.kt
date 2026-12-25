@@ -243,6 +243,13 @@ fun FormularioServicoSheet(
                             tint = corConteudoMicrofone
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text(
+                                                Text(
                             text = when {
-                               
+                                formulario.gravandoAudio -> "Gravando... solte para preencher"
+                                ehModoFinanceiro -> "Segure para ditar (ex.: Recebi 1200 dia 5)"
+                                else -> "Segure para ditar (ex.: Troca de chuveiro amanhã 15h por 180 reais)"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = corConteudoMicrofone
+                        )
+
