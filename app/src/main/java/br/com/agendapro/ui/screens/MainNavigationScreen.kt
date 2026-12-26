@@ -72,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.agendapro.data.model.ModoUsoApp
 import br.com.agendapro.ui.components.FormularioServicoSheet
 import br.com.agendapro.ui.components.PassoTutorialAssistido
+import br.com.agendapro.ui.components.ResumoTrimestralDialog
 import br.com.agendapro.ui.components.TriagemDiariaDialog
 import br.com.agendapro.ui.components.TutorialAssistidoOverlay
 import br.com.agendapro.ui.theme.BentoBackgroundOled
@@ -416,6 +417,8 @@ fun MainNavigationScreen(
                         }
                     },
                     onRegistrarAlvoTutorial = { chave, rect -> alvosTutorial[chave] = rect },
+                    onSalvarMetas = viewModel::salvarMetasFinanceiras,
+                    onAbrirResumoTrimestral = viewModel::abrirResumoTrimestral,
                     modifier = contentModifier
                 )
                 AbaNavegacao.TIMELINE -> TimelineScreen(
@@ -471,16 +474,30 @@ fun MainNavigationScreen(
                 )
             }
 
-            if (!tutorialAtivo &&
+            val triagemVisivel = !tutorialAtivo &&
                 !uiState.carregando &&
                 !uiState.triagemHojeDispensada &&
                 uiState.servicosPendentesTriagemHoje.isNotEmpty()
-            ) {
+
+            if (triagemVisivel) {
                 TriagemDiariaDialog(
                     servicosHoje = uiState.servicosPendentesTriagemHoje,
                     onConfirmarRealizado = viewModel::confirmarServicoTriagem,
                     onMarcarNaoRealizado = viewModel::marcarServicoNaoRealizado,
                     onDispensar = viewModel::dispensarTriagemHoje
+                )
+            }
+
+            val resumoParaExibir = uiState.resumoTrimestralParaExibir
+            if (!triagemVisivel &&
+                !tutorialAtivo &&
+                !uiState.carregando &&
+                uiState.modoUso == ModoUsoApp.FINANCEIRO &&
+                resumoParaExibir != null
+            ) {
+                ResumoTrimestralDialog(
+                    resumo = resumoParaExibir,
+                    onDispensar = viewModel::dispensarResumoTrimestral
                 )
             }
         }
