@@ -8,13 +8,17 @@ import br.com.agendapro.data.ai.GeminiAudioParser
 import br.com.agendapro.data.calendar.GoogleCalendarSync
 import br.com.agendapro.data.model.ConfiancaExtracao
 import br.com.agendapro.data.model.EventoCalendarioExterno
+import br.com.agendapro.data.model.MetasFinanceirasConfig
 import br.com.agendapro.data.model.ModoUsoApp
 import br.com.agendapro.data.model.NotaRapida
 import br.com.agendapro.data.model.OrigemCadastro
+import br.com.agendapro.data.model.ProgressoMeta
 import br.com.agendapro.data.model.ResumoFinanceiro
+import br.com.agendapro.data.model.ResumoTrimestral
 import br.com.agendapro.data.model.Servico
 import br.com.agendapro.data.model.StatusServico
 import br.com.agendapro.data.model.TipoLancamento
+import br.com.agendapro.data.repository.FechamentoTrimestralRepository
 import br.com.agendapro.data.repository.NotaRepository
 import br.com.agendapro.data.repository.ServicoRepository
 import br.com.agendapro.data.update.AppUpdateManager
@@ -61,6 +65,11 @@ data class AgendaUiState(
     val todosServicos: List<Servico> = emptyList(),
     val servicosDoDia: List<Servico> = emptyList(),
     val resumoFinanceiro: ResumoFinanceiro = ResumoFinanceiro(),
+    val metasFinanceiras: MetasFinanceirasConfig = MetasFinanceirasConfig(),
+    val progressosMetas: List<ProgressoMeta> = emptyList(),
+    val saldoCicloAtual90d: Double = 0.0,
+    val resumosTrimestrais: List<ResumoTrimestral> = emptyList(),
+    val resumoTrimestralParaExibir: ResumoTrimestral? = null,
     val proximoServicoHoje: Servico? = null,
     val servicosPendentesHoje: Int = 0,
     val servicosConcluidosHoje: Int = 0,
@@ -92,6 +101,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
     private val prefs = application.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val repository = ServicoRepository()
     private val notaRepository = NotaRepository()
+    private val fechamentoRepository = FechamentoTrimestralRepository(application.applicationContext)
     private val geminiParser = GeminiAudioParser(application.applicationContext)
     private val calendarSync = GoogleCalendarSync(application.applicationContext)
     private val updateManager = AppUpdateManager(application.applicationContext)
@@ -99,7 +109,8 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(
         AgendaUiState(
             modoUso = carregarModoUsoSalvo(),
-            modoUsoDefinido = prefs.getBoolean(KEY_MODO_USO_DEFINIDO, false)
+            modoUsoDefinido = prefs.getBoolean(KEY_MODO_USO_DEFINIDO, false),
+            metasFinanceiras = fechamentoRepository.carregarMetas()
         )
     )
     val uiState: StateFlow<AgendaUiState> = _uiState.asStateFlow()
@@ -107,6 +118,8 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
     private var uidAtual: String? = null
     private var observadorServicosJob: Job? = null
     private var observadorNotasJob: Job? = null
+    private var jaAvaliouFechamentoSessao = false
+    private var consolidacaoEmAndamento = false
 
     private fun carregarModoUsoSalvo(): ModoUsoApp {
         val salvo = prefs.getString(KEY_MODO_USO, ModoUsoApp.PRESTADOR.name)
@@ -135,6 +148,141 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
         return normalizado.toDoubleOrNull()?.takeIf { it >= 0.0 && it.isFinite() }
     }
 
+    private fun calcularSaldoCicloAtual(
+        servicos: List<Servico>,
+        hoje: LocalDate = LocalDate.now()
+    ): Double {
+        val inicioJanela = hoje.minusDays(90)
+        val doCiclo = servicos.filter {
+            !it.estaCancelado &&
+                it.estaRealizado &&
+                !it.toLocalDateTime().toLocalDate().isBefore(inicioJanela)
+        }
+        val entradas = doCiclo.filter { !it.ehSaida }.sumOf { it.valor }
+        val saidas = doCiclo.filter { it.ehSaida }.sumOf { it.valor }
+        return entradas - saidas
+    }
+
+    private fun calcularProgressosMetas(
+        metas: MetasFinanceirasConfig,
+        saldoCicloAtual: Double,
+        resumos: List<ResumoTrimestral>
+    ): List<ProgressoMeta> {
+        val saldoAnterior1Trim = resumos.take(1).sumOf { it.saldoLiquido }
+        val saldoAnterior3Trim = resumos.take(3).sumOf { it.saldoLiquido }
+
+        return listOfNotNull(
+            if (metas.meta3Meses > 0.0) {
+                ProgressoMeta(
+                    titulo = "Meta de 3 Meses",
+                    periodoLabel = "Ciclo atual (90 dias)",
+                    valorAtual = saldoCicloAtual,
+                    valorMeta = metas.meta3Meses
+                )
+            } else {
+                null
+            },
+            if (metas.meta6Meses > 0.0) {
+                val qtdTrim = minOf(resumos.size, 1)
+                val label = if (qtdTrim > 0) {
+                    "Ciclo atual + último trimestre"
+                } else {
+                    "Ciclo atual (aguardando 1º tri)"
+                }
+                ProgressoMeta(
+                    titulo = "Meta de 6 Meses",
+                    periodoLabel = label,
+                    valorAtual = saldoCicloAtual + saldoAnterior1Trim,
+                    valorMeta = metas.meta6Meses
+                )
+            } else {
+                null
+            },
+            if (metas.meta1Ano > 0.0) {
+                val qtdTrim = minOf(resumos.size, 3)
+                val label = if (qtdTrim > 0) {
+                    "Ciclo atual + $qtdTrim tri(s) na nuvem"
+                } else {
+                    "Ciclo atual (aguardando histórico)"
+                }
+                ProgressoMeta(
+                    titulo = "Meta de 1 Ano",
+                    periodoLabel = label,
+                    valorAtual = saldoCicloAtual + saldoAnterior3Trim,
+                    valorMeta = metas.meta1Ano
+                )
+            } else {
+                null
+            }
+        )
+    }
+
+    private fun carregarResumosTrimestrais(uid: String) {
+        viewModelScope.launch {
+            val resumos = fechamentoRepository.carregarUltimosResumos(uid)
+            _uiState.update { state ->
+                state.copy(
+                    resumosTrimestrais = resumos,
+                    progressosMetas = calcularProgressosMetas(
+                        metas = state.metasFinanceiras,
+                        saldoCicloAtual = state.saldoCicloAtual90d,
+                        resumos = resumos
+                    )
+                )
+            }
+        }
+    }
+
+    private fun avaliarEExecutarFechamentoTrimestral(uid: String, servicos: List<Servico>) {
+        if (consolidacaoEmAndamento) return
+        jaAvaliouFechamentoSessao = true
+        consolidacaoEmAndamento = true
+
+        viewModelScope.launch {
+            try {
+                fechamentoRepository.consolidarEExportarTrimestresAntigos(uid, servicos)
+                    .onSuccess { resultado ->
+                        if (resultado.idsParaExpurgar.isNotEmpty()) {
+                            resultado.idsParaExpurgar.forEach { idAntigo ->
+                                repository.excluirServico(uid, idAntigo)
+                            }
+                        }
+
+                        if (resultado.ultimoResumo != null) {
+                            val resumosAtualizados = fechamentoRepository.carregarUltimosResumos(uid)
+                            val deveNotificar = resultado.ultimoResumo.id !=
+                                fechamentoRepository.obterUltimoResumoExibido()
+
+                            _uiState.update { state ->
+                                state.copy(
+                                    resumosTrimestrais = resumosAtualizados,
+                                    progressosMetas = calcularProgressosMetas(
+                                        metas = state.metasFinanceiras,
+                                        saldoCicloAtual = state.saldoCicloAtual90d,
+                                        resumos = resumosAtualizados
+                                    ),
+                                    resumoTrimestralParaExibir = if (deveNotificar) {
+                                        resultado.ultimoResumo
+                                    } else {
+                                        state.resumoTrimestralParaExibir
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    .onFailure { erro ->
+                        _uiState.update {
+                            it.copy(
+                                mensagemFeedback = "Falha ao consolidar trimestre na nuvem: ${erro.localizedMessage}"
+                            )
+                        }
+                    }
+            } finally {
+                consolidacaoEmAndamento = false
+            }
+        }
+    }
+
     fun definirModoInicial(modo: ModoUsoApp) {
         prefs.edit()
             .putString(KEY_MODO_USO, modo.name)
@@ -148,6 +296,15 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 mensagemFeedback = "Configurado como: $labelModo."
             )
         }
+        if (modo == ModoUsoApp.FINANCEIRO) {
+            jaAvaliouFechamentoSessao = false
+            uidAtual?.let { uid ->
+                carregarResumosTrimestrais(uid)
+                if (_uiState.value.todosServicos.isNotEmpty()) {
+                    avaliarEExecutarFechamentoTrimestral(uid, _uiState.value.todosServicos)
+                }
+            }
+        }
     }
 
     fun alterarModoUso(modo: ModoUsoApp) {
@@ -155,7 +312,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
             .putString(KEY_MODO_USO, modo.name)
             .putBoolean(KEY_MODO_USO_DEFINIDO, true)
             .apply()
-        val labelModo = if (modo == ModoUsoApp.FINANCEIRO) "Entradas & Saídas" else "Agenda & Serviços"
+        val labelModo = if (modo == ModoUsoApp.FINANCEIRO) "Dashboard Financeiro" else "Modo Completo"
         _uiState.update {
             it.copy(
                 modoUso = modo,
@@ -163,6 +320,66 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 mensagemFeedback = "Modo alterado para: $labelModo."
             )
         }
+        if (modo == ModoUsoApp.FINANCEIRO) {
+            jaAvaliouFechamentoSessao = false
+            uidAtual?.let { uid ->
+                carregarResumosTrimestrais(uid)
+                if (_uiState.value.todosServicos.isNotEmpty()) {
+                    avaliarEExecutarFechamentoTrimestral(uid, _uiState.value.todosServicos)
+                }
+            }
+        }
+    }
+
+    fun salvarMetasFinanceiras(
+        meta3MesesTexto: String,
+        meta6MesesTexto: String,
+        meta1AnoTexto: String
+    ): Boolean {
+        val m3 = parseValorMonetario(meta3MesesTexto)
+        val m6 = parseValorMonetario(meta6MesesTexto)
+        val m12 = parseValorMonetario(meta1AnoTexto)
+
+        if (m3 == null || m6 == null || m12 == null) {
+            _uiState.update {
+                it.copy(
+                    mensagemFeedback = "Valor de meta inválido. Utilize formatos como 1500,00 ou 2.500,00."
+                )
+            }
+            return false
+        }
+
+        val config = MetasFinanceirasConfig(
+            meta3Meses = m3,
+            meta6Meses = m6,
+            meta1Ano = m12
+        )
+        fechamentoRepository.salvarMetas(config)
+
+        _uiState.update { state ->
+            state.copy(
+                metasFinanceiras = config,
+                progressosMetas = calcularProgressosMetas(
+                    metas = config,
+                    saldoCicloAtual = state.saldoCicloAtual90d,
+                    resumos = state.resumosTrimestrais
+                ),
+                mensagemFeedback = "Metas financeiras atualizadas."
+            )
+        }
+        return true
+    }
+
+    fun abrirResumoTrimestral(resumo: ResumoTrimestral) {
+        _uiState.update { it.copy(resumoTrimestralParaExibir = resumo) }
+    }
+
+    fun dispensarResumoTrimestral() {
+        val atual = _uiState.value.resumoTrimestralParaExibir
+        if (atual != null && atual.id.isNotBlank()) {
+            fechamentoRepository.marcarResumoComoExibido(atual.id)
+        }
+        _uiState.update { it.copy(resumoTrimestralParaExibir = null) }
     }
 
     fun aoEntrarEmPrimeiroPlano() {
@@ -171,7 +388,14 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 val uid = repository.garantirUsuarioAutenticado()
                 uidAtual = uid
 
-                repository.executarExpurgo90Dias(uid)
+                // No Modo Completo executa o expurgo direto de 90 dias.
+                // No Dashboard Financeiro o expurgo ocorre somente APÓS consolidar
+                // e confirmar o envio do trimestre para a nuvem.
+                if (_uiState.value.modoUso == ModoUsoApp.PRESTADOR) {
+                    repository.executarExpurgo90Dias(uid)
+                } else {
+                    carregarResumosTrimestrais(uid)
+                }
                 updateManager.limparApksObsoletos()
 
                 iniciarObservacaoFirestore(uid)
@@ -196,6 +420,10 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
         observadorServicosJob = null
         observadorNotasJob?.cancel()
         observadorNotasJob = null
+
+        if (!consolidacaoEmAndamento) {
+            jaAvaliouFechamentoSessao = false
+        }
 
         if (_uiState.value.formulario.gravandoAudio) {
             geminiParser.cancelarGravacao()
@@ -224,6 +452,14 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 .collect { servicos ->
                     atualizarEstadoComServicos(servicos)
+
+                    if (_uiState.value.modoUso == ModoUsoApp.FINANCEIRO &&
+                        !jaAvaliouFechamentoSessao &&
+                        !consolidacaoEmAndamento &&
+                        servicos.isNotEmpty()
+                    ) {
+                        avaliarEExecutarFechamentoTrimestral(uid, servicos)
+                    }
                 }
         }
     }
@@ -249,6 +485,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
         val hoje = LocalDate.now()
         val agora = LocalDateTime.now()
         val inicioJanela90Dias = hoje.minusDays(89)
+        val saldoCiclo = calcularSaldoCicloAtual(servicos, hoje)
 
         _uiState.update { state ->
             val servicosDia = servicos.filter {
@@ -291,6 +528,12 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 todosServicos = servicos,
                 servicosDoDia = servicosDia,
                 resumoFinanceiro = resumo,
+                saldoCicloAtual90d = saldoCiclo,
+                progressosMetas = calcularProgressosMetas(
+                    metas = state.metasFinanceiras,
+                    saldoCicloAtual = saldoCiclo,
+                    resumos = state.resumosTrimestrais
+                ),
                 proximoServicoHoje = proximoHoje,
                 servicosPendentesHoje = pendentesHojeLista.size,
                 servicosConcluidosHoje = concluidosHoje,
@@ -640,8 +883,8 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
                 tipo = form.tipo
             ).onSuccess {
                 val msgSucesso = when {
-                    ehModoFinanceiro && form.tipo == TipoLancamento.SAIDA -> "Saída registrada na agenda."
-                    ehModoFinanceiro -> "Entrada registrada na agenda."
+                    ehModoFinanceiro && form.tipo == TipoLancamento.SAIDA -> "Saída registrada."
+                    ehModoFinanceiro -> "Entrada registrada."
                     else -> "Serviço salvo na agenda."
                 }
 
