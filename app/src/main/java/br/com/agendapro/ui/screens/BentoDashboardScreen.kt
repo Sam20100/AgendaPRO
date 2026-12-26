@@ -26,7 +26,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,13 +39,17 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.agendapro.data.model.ModoUsoApp
+import br.com.agendapro.data.model.ResumoTrimestral
 import br.com.agendapro.data.model.Servico
 import br.com.agendapro.ui.components.BentoCard
 import br.com.agendapro.ui.components.DotMatrixHeatmap
+import br.com.agendapro.ui.components.EditarMetasFinanceirasDialog
+import br.com.agendapro.ui.components.MetasFinanceirasCard
 import br.com.agendapro.ui.components.RadialProgressRing
 import br.com.agendapro.ui.theme.BentoBackgroundOled
 import br.com.agendapro.ui.theme.BentoBorderSubtle
@@ -66,6 +74,8 @@ fun BentoDashboardScreen(
     onEditarServico: (Servico) -> Unit,
     onAbrirTimeline: () -> Unit,
     onRegistrarAlvoTutorial: (String, Rect) -> Unit = { _, _ -> },
+    onSalvarMetas: (String, String, String) -> Boolean = { _, _, _ -> true },
+    onAbrirResumoTrimestral: (ResumoTrimestral) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val moeda = remember { NumberFormat.getCurrencyInstance(Locale.forLanguageTag("pt-BR")) }
@@ -96,7 +106,9 @@ fun BentoDashboardScreen(
                 metricFontSize = metricFontSize,
                 onAbrirNovoLancamento = onAbrirNovoServico,
                 onEditarLancamento = onEditarServico,
-                onRegistrarAlvoTutorial = onRegistrarAlvoTutorial
+                onRegistrarAlvoTutorial = onRegistrarAlvoTutorial,
+                onSalvarMetas = onSalvarMetas,
+                onAbrirResumoTrimestral = onAbrirResumoTrimestral
             )
         } else {
             DashboardPrestadorContent(
@@ -125,14 +137,18 @@ private fun DashboardFinanceiroContent(
     uiState: AgendaUiState,
     moeda: NumberFormat,
     formatoDataHoraCurta: DateTimeFormatter,
-    paddingHorizontal: androidx.compose.ui.unit.Dp,
-    espacamentoCards: androidx.compose.ui.unit.Dp,
+    paddingHorizontal: Dp,
+    espacamentoCards: Dp,
     heroFontSize: TextUnit,
     metricFontSize: TextUnit,
     onAbrirNovoLancamento: () -> Unit,
     onEditarLancamento: (Servico) -> Unit,
-    onRegistrarAlvoTutorial: (String, Rect) -> Unit
+    onRegistrarAlvoTutorial: (String, Rect) -> Unit,
+    onSalvarMetas: (String, String, String) -> Boolean,
+    onAbrirResumoTrimestral: (ResumoTrimestral) -> Unit
 ) {
+    var exibirDialogoMetas by rememberSaveable { mutableStateOf(false) }
+
     val resumo = uiState.resumoFinanceiro
     val saldoMes = resumo.saldoMes
     val saldoPrevistoMes = (resumo.receitaConfirmadaMes + resumo.receitaAConfirmarMes) -
@@ -380,6 +396,17 @@ private fun DashboardFinanceiroContent(
             }
         }
 
+        // 2.5. Metas Financeiras (3m, 6m, 1 ano) e Histórico na Nuvem
+        item {
+            MetasFinanceirasCard(
+                config = uiState.metasFinanceiras,
+                progressos = uiState.progressosMetas,
+                resumosTrimestrais = uiState.resumosTrimestrais,
+                onEditarMetas = { exibirDialogoMetas = true },
+                onSelecionarResumo = onAbrirResumoTrimestral
+            )
+        }
+
         // 3. Matriz de Densidade Trimestral (90 dias)
         item {
             DotMatrixHeatmap(densidadeTrimestral = uiState.densidadeTrimestral)
@@ -463,6 +490,20 @@ private fun DashboardFinanceiroContent(
             }
         }
     }
+
+    if (exibirDialogoMetas) {
+        EditarMetasFinanceirasDialog(
+            configAtual = uiState.metasFinanceiras,
+            onDismiss = { exibirDialogoMetas = false },
+            onSalvarMetas = { m3, m6, m12 ->
+                val salvo = onSalvarMetas(m3, m6, m12)
+                if (salvo) {
+                    exibirDialogoMetas = false
+                }
+                salvo
+            }
+        )
+    }
 }
 
 @Composable
@@ -473,9 +514,9 @@ private fun DashboardPrestadorContent(
     formatoDataHoraCurta: DateTimeFormatter,
     agora: LocalDateTime,
     telaCompacta: Boolean,
-    paddingHorizontal: androidx.compose.ui.unit.Dp,
-    espacamentoCards: androidx.compose.ui.unit.Dp,
-    tamanhoAnel: androidx.compose.ui.unit.Dp,
+    paddingHorizontal: Dp,
+    espacamentoCards: Dp,
+    tamanhoAnel: Dp,
     heroFontSize: TextUnit,
     metricFontSize: TextUnit,
     onAbrirNovoServico: () -> Unit,
