@@ -11,12 +11,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,10 +40,12 @@ import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -47,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +78,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.agendapro.data.model.ModoUsoApp
 import br.com.agendapro.ui.components.FormularioServicoSheet
+import br.com.agendapro.ui.components.MetaJornadaIcon
+import br.com.agendapro.ui.components.MetasFluxoDialog
 import br.com.agendapro.ui.components.PassoTutorialAssistido
 import br.com.agendapro.ui.components.ResumoTrimestralDialog
 import br.com.agendapro.ui.components.TriagemDiariaDialog
@@ -91,6 +100,7 @@ private enum class AbaNavegacao(
     DASHBOARD("Painel", Icons.Default.GridView),
     TIMELINE("Agenda", Icons.Default.CalendarMonth),
     STATS("Stats", Icons.Default.BarChart),
+    VISAO_GERAL("Visão geral", Icons.Default.Insights),
     NOTES("Notas", Icons.Default.StickyNote2)
 }
 
@@ -114,19 +124,29 @@ fun MainNavigationScreen(
     val ehFinanceiro = uiState.modoUso == ModoUsoApp.FINANCEIRO
     val abasDisponiveis = remember(ehFinanceiro) {
         if (ehFinanceiro) {
-            listOf(AbaNavegacao.DASHBOARD, AbaNavegacao.STATS, AbaNavegacao.NOTES)
+            listOf(AbaNavegacao.DASHBOARD, AbaNavegacao.STATS, AbaNavegacao.VISAO_GERAL)
         } else {
-            AbaNavegacao.entries
+            listOf(
+                AbaNavegacao.DASHBOARD,
+                AbaNavegacao.TIMELINE,
+                AbaNavegacao.STATS,
+                AbaNavegacao.NOTES
+            )
         }
     }
 
     var abaAtual by rememberSaveable { mutableStateOf(AbaNavegacao.DASHBOARD) }
+    var exibirDialogoMetas by rememberSaveable { mutableStateOf(false) }
+    var exibirNotasSheet by rememberSaveable { mutableStateOf(false) }
+
     val context = LocalContext.current
     val density = LocalDensity.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(ehFinanceiro) {
-        if (ehFinanceiro && abaAtual == AbaNavegacao.TIMELINE) {
+        if (ehFinanceiro && (abaAtual == AbaNavegacao.TIMELINE || abaAtual == AbaNavegacao.NOTES)) {
+            abaAtual = AbaNavegacao.DASHBOARD
+        } else if (!ehFinanceiro && abaAtual == AbaNavegacao.VISAO_GERAL) {
             abaAtual = AbaNavegacao.DASHBOARD
         }
     }
@@ -140,9 +160,9 @@ fun MainNavigationScreen(
             add(
                 AbaNavegacao.DASHBOARD to PassoTutorialAssistido(
                     chaveAlvo = "dashboard_hoje",
-                    titulo = if (ehFinanceiro) "Saldo Líquido e Resumo" else "Resumo do Dia e Próximo Horário",
+                    titulo = if (ehFinanceiro) "Saldo Líquido do Mês" else "Resumo do Dia e Próximo Horário",
                     descricao = if (ehFinanceiro) {
-                        "Acompanhe seu saldo líquido do mês e compare entradas e saídas confirmadas e a confirmar."
+                        "Acompanhe seu saldo líquido do mês e o previsto de forma limpa e direta."
                     } else {
                         "Acompanhe em tempo real quantos serviços já realizou hoje e qual é o próximo cliente agendado."
                     }
@@ -162,9 +182,9 @@ fun MainNavigationScreen(
             add(
                 AbaNavegacao.DASHBOARD to PassoTutorialAssistido(
                     chaveAlvo = "fab_novo_servico",
-                    titulo = if (ehFinanceiro) "Registrar Entrada ou Saída" else "Agendar por Texto ou Voz",
+                    titulo = if (ehFinanceiro) "Botões Rápidos" else "Agendar por Texto ou Voz",
                     descricao = if (ehFinanceiro) {
-                        "Toque no botão + para lançar uma entrada ou saída manualmente ou ditar por voz para a IA preencher data e valor."
+                        "Use os botões flutuantes para abrir Notas, configurar ou acompanhar Metas e registrar um novo lançamento."
                     } else {
                         "Toque no botão + para cadastrar um serviço manualmente ou ditar por voz para a IA extrair data, hora e valor."
                     }
@@ -189,15 +209,12 @@ fun MainNavigationScreen(
             add(
                 AbaNavegacao.STATS to PassoTutorialAssistido(
                     chaveAlvo = "nav_stats",
-                    titulo = "Métricas e Constância",
-                    descricao = "Na aba Stats você acompanha sua taxa de conclusão, sequência de dias ativos e distribuição semanal."
-                )
-            )
-            add(
-                AbaNavegacao.NOTES to PassoTutorialAssistido(
-                    chaveAlvo = "notes_wallet_handle",
-                    titulo = "Notas Offline e Modo de Uso",
-                    descricao = "Anote lembretes mesmo sem internet. Arraste esta aba inferior para cima para trocar entre Modo Completo e Dashboard Financeiro, buscar atualizações ou rever este guia."
+                    titulo = if (ehFinanceiro) "Calendário Anual e Stats" else "Métricas e Constância",
+                    descricao = if (ehFinanceiro) {
+                        "Na aba Stats você visualiza o calendário anual com pontinhos e os resumos mensais após 1 mês de uso."
+                    } else {
+                        "Na aba Stats você acompanha sua taxa de conclusão, sequência de dias ativos e distribuição semanal."
+                    }
                 )
             )
         }
@@ -211,6 +228,15 @@ fun MainNavigationScreen(
 
     val tecladoVisivel = WindowInsets.ime.getBottom(density) > 0
     val exibirFab = !tecladoVisivel && !uiState.formulario.aberto
+
+    val totalEntradasGeral = remember(uiState.todosServicos, uiState.resumosTrimestrais) {
+        uiState.todosServicos.filter { !it.estaCancelado && !it.ehSaida }.sumOf { it.valor } +
+            uiState.resumosTrimestrais.sumOf { it.totalEntradas }
+    }
+    val totalSaidasGeral = remember(uiState.todosServicos, uiState.resumosTrimestrais) {
+        uiState.todosServicos.filter { !it.estaCancelado && it.ehSaida }.sumOf { it.valor } +
+            uiState.resumosTrimestrais.sumOf { it.totalSaidas }
+    }
 
     val permissaoAudioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -254,28 +280,66 @@ fun MainNavigationScreen(
                     enter = fadeIn(animationSpec = tween(180)) + scaleIn(initialScale = 0.85f, animationSpec = tween(180)),
                     exit = fadeOut(animationSpec = tween(140)) + scaleOut(targetScale = 0.85f, animationSpec = tween(140))
                 ) {
-                    FloatingActionButton(
-                        onClick = { viewModel.abrirFormularioNovoServico() },
-                        shape = RoundedCornerShape(18.dp),
-                        containerColor = BentoWhite,
-                        contentColor = BentoBackgroundOled,
-                        elevation = FloatingActionButtonDefaults.elevation(
-                            defaultElevation = 4.dp,
-                            pressedElevation = 8.dp
-                        ),
-                        modifier = Modifier
-                            .size(56.dp)
-                            .onGloballyPositioned { coords ->
-                                if (coords.isAttached) {
-                                    alvosTutorial["fab_novo_servico"] = coords.boundsInRoot()
-                                }
-                            }
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Adicionar novo registro",
-                            modifier = Modifier.size(26.dp)
-                        )
+                        if (ehFinanceiro) {
+                            // Botão Notas
+                            SmallFloatingActionButton(
+                                onClick = { exibirNotasSheet = true },
+                                shape = RoundedCornerShape(14.dp),
+                                containerColor = BentoSurfaceCard,
+                                contentColor = BentoWhite,
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.StickyNote2,
+                                    contentDescription = "Abrir Notas",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            // Botão Metas (ícone da 3ª foto)
+                            SmallFloatingActionButton(
+                                onClick = { exibirDialogoMetas = true },
+                                shape = RoundedCornerShape(14.dp),
+                                containerColor = BentoWhite,
+                                contentColor = BentoBackgroundOled,
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Icon(
+                                    imageVector = MetaJornadaIcon,
+                                    contentDescription = "Abrir Metas",
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        // Botão + Novo Lançamento / Serviço
+                        FloatingActionButton(
+                            onClick = { viewModel.abrirFormularioNovoServico() },
+                            shape = RoundedCornerShape(18.dp),
+                            containerColor = BentoWhite,
+                            contentColor = BentoBackgroundOled,
+                            elevation = FloatingActionButtonDefaults.elevation(
+                                defaultElevation = 4.dp,
+                                pressedElevation = 8.dp
+                            ),
+                            modifier = Modifier
+                                .size(56.dp)
+                                .onGloballyPositioned { coords ->
+                                    if (coords.isAttached) {
+                                        alvosTutorial["fab_novo_servico"] = coords.boundsInRoot()
+                                    }
+                                }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Adicionar novo registro",
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
                 }
             },
@@ -436,6 +500,10 @@ fun MainNavigationScreen(
                     uiState = uiState,
                     modifier = contentModifier
                 )
+                AbaNavegacao.VISAO_GERAL -> VisaoGeralFinanceiraScreen(
+                    uiState = uiState,
+                    modifier = contentModifier
+                )
                 AbaNavegacao.NOTES -> NotesScreen(
                     uiState = uiState,
                     onAdicionarNota = viewModel::adicionarNota,
@@ -472,6 +540,47 @@ fun MainNavigationScreen(
                     onFinalizarGravacao = viewModel::finalizarGravacaoEExtrairComIA,
                     onConfirmarSalvar = viewModel::confirmarESalvarFormulario
                 )
+            }
+
+            if (exibirDialogoMetas) {
+                MetasFluxoDialog(
+                    configAtual = uiState.metasFinanceiras,
+                    totalEntradasGeral = totalEntradasGeral,
+                    totalSaidasGeral = totalSaidasGeral,
+                    onDismiss = { exibirDialogoMetas = false },
+                    onSalvarMetas = viewModel::salvarMetasFinanceiras
+                )
+            }
+
+            if (exibirNotasSheet) {
+                ModalBottomSheet(
+                    onDismissRequest = { exibirNotasSheet = false },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                    containerColor = BentoBackgroundOled
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 560.dp)
+                    ) {
+                        NotesScreen(
+                            uiState = uiState,
+                            onAdicionarNota = viewModel::adicionarNota,
+                            onExcluirNota = viewModel::excluirNota,
+                            onAlterarModoUso = { novoModo ->
+                                exibirNotasSheet = false
+                                viewModel.alterarModoUso(novoModo)
+                            },
+                            onIniciarTutorialAssistido = {
+                                exibirNotasSheet = false
+                                passoTutorialIdx = 0
+                                abaAtual = AbaNavegacao.DASHBOARD
+                                tutorialAtivo = true
+                            },
+                            onRegistrarAlvoTutorial = { chave, rect -> alvosTutorial[chave] = rect }
+                        )
+                    }
+                }
             }
 
             val triagemVisivel = !tutorialAtivo &&
