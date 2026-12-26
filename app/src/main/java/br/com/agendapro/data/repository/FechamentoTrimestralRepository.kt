@@ -10,6 +10,11 @@ import kotlinx.coroutines.tasks.await
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
+data class ResultadoConsolidacao(
+    val ultimoResumo: ResumoTrimestral?,
+    val idsParaExpurgar: List<String>
+)
+
 class FechamentoTrimestralRepository(
     context: Context,
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
@@ -34,21 +39,29 @@ class FechamentoTrimestralRepository(
         .document(uid)
         .collection(COLLECTION_RESUMOS)
 
-    // --- Metas Locais ---
+    // --- Metas Locais (persistidas em String para preservar precisão Double) ---
+
+    private fun lerMetaDouble(chave: String): Double {
+        return runCatching {
+            prefs.getString(chave, null)?.toDoubleOrNull() ?: 0.0
+        }.getOrElse {
+            runCatching { prefs.getFloat(chave, 0f).toDouble() }.getOrDefault(0.0)
+        }.takeIf { it >= 0.0 && it.isFinite() } ?: 0.0
+    }
 
     fun carregarMetas(): MetasFinanceirasConfig {
         return MetasFinanceirasConfig(
-            meta3Meses = prefs.getFloat(KEY_META_3M, 0f).toDouble(),
-            meta6Meses = prefs.getFloat(KEY_META_6M, 0f).toDouble(),
-            meta1Ano = prefs.getFloat(KEY_META_1A, 0f).toDouble()
+            meta3Meses = lerMetaDouble(KEY_META_3M),
+            meta6Meses = lerMetaDouble(KEY_META_6M),
+            meta1Ano = lerMetaDouble(KEY_META_1A)
         )
     }
 
     fun salvarMetas(config: MetasFinanceirasConfig) {
         prefs.edit()
-            .putFloat(KEY_META_3M, config.meta3Meses.coerceAtLeast(0.0).toFloat())
-            .putFloat(KEY_META_6M, config.meta6Meses.coerceAtLeast(0.0).toFloat())
-            .putFloat(KEY_META_1A, config.meta1Ano.coerceAtLeast(0.0).toFloat())
+            .putString(KEY_META_3M, config.meta3Meses.coerceAtLeast(0.0).toString())
+            .putString(KEY_META_6M, config.meta6Meses.coerceAtLeast(0.0).toString())
+            .putString(KEY_META_1A, config.meta1Ano.coerceAtLeast(0.0).toString())
             .apply()
     }
 
@@ -60,12 +73,12 @@ class FechamentoTrimestralRepository(
         return prefs.getString(KEY_ULTIMO_RESUMO_NOTIFICADO, null)
     }
 
-    // --- Consolidação e Envio para a Nuvem ---
+    // --- Leitura e Consolidação Idempotente na Nuvem ---
 
     suspend fun carregarUltimosResumos(uid: String, limite: Long = 4): List<ResumoTrimestral> {
         return runCatching {
             val snapshot = colecaoResumos(uid)
-                .orderBy("exportadoEmEpochMs", Query.Direction.DESCENDING)
+                .orderBy("id", Query.Direction.DESCENDING)
                 .limit(limite)
                 .get()
                 .await()
@@ -74,60 +87,114 @@ class FechamentoTrimestralRepository(
     }
 
     /**
-     * Identifica registros com mais de 90 dias, agrupa por trimestre,
-     * exporta o resumo consolidado para a nuvem e retorna o último resumo gerado.
+     * Identifica registros anteriores a 90 dias, consolida apenas os lançamentos
+     * confirmados ainda não contabilizados (via idsConsolidados), grava na nuvem
+     * e retorna o resumo mais recente junto aos IDs seguros para expurgo.
      */
     suspend fun consolidarEExportarTrimestresAntigos(
         uid: String,
         todosServicos: List<Servico>,
         hoje: LocalDate = LocalDate.now()
-    ): Result<ResumoTrimestral?> = runCatching {
+    ): Result<ResultadoConsolidacao> = runCatching {
         val dataLimite = hoje.minusDays(90)
-        val antigos = todosServicos.filter {
-            !it.estaCancelado && it.toLocalDateTime().toLocalDate().isBefore(dataLimite)
+        val antigosTodos = todosServicos.filter {
+            it.toLocalDateTime().toLocalDate().isBefore(dataLimite)
         }
 
-        if (antigos.isEmpty()) return@runCatching null
+        if (antigosTodos.isEmpty()) {
+            return@runCatching ResultadoConsolidacao(
+                ultimoResumo = null,
+                idsParaExpurgar = emptyList()
+            )
+        }
 
-        val porTrimestre = antigos.groupBy { servico ->
+        val antigosValidos = antigosTodos.filter { !it.estaCancelado }
+        val canceladosAntigosIds = antigosTodos
+            .filter { it.estaCancelado && it.id.isNotBlank() }
+            .map { it.id }
+
+        val porTrimestre = antigosValidos.groupBy { servico ->
             val data = servico.toLocalDateTime().toLocalDate()
             val trimestre = ((data.monthValue - 1) / 3) + 1
             "${data.year}-Q$trimestre"
         }
 
-        var ultimoExportado: ResumoTrimestral? = null
+        val chavesOrdenadas = porTrimestre.keys.sorted()
         val formatoIso = DateTimeFormatter.ISO_LOCAL_DATE
+        val idsParaExpurgar = mutableListOf<String>()
+        var ultimoExportado: ResumoTrimestral? = null
 
-        for ((chave, lista) in porTrimestre) {
-            val primeiraData = lista.minOf { it.toLocalDateTime().toLocalDate() }
-            val ultimaData = lista.maxOf { it.toLocalDateTime().toLocalDate() }
+        for (chave in chavesOrdenadas) {
+            val lista = porTrimestre[chave].orEmpty()
+            if (lista.isEmpty()) continue
+
+            val docRef = colecaoResumos(uid).document(chave)
+            val existente = docRef.get().await().toObject(ResumoTrimestral::class.java)
+            val idsJaConsolidados = existente?.idsConsolidados?.toSet().orEmpty()
+
+            val novosDaLista = lista.filter { it.id.isNotBlank() && it.id !in idsJaConsolidados }
+
+            if (novosDaLista.isEmpty()) {
+                // Todos os registros já foram contabilizados em execução anterior;
+                // apenas sinaliza os IDs para conclusão do expurgo pendente.
+                idsParaExpurgar.addAll(lista.map { it.id }.filter { it.isNotBlank() })
+                continue
+            }
+
+            // Apenas lançamentos confirmados (estaRealizado) compõem o saldo consolidado;
+            // os demais registros antigos entram na lista de expurgo após o commit.
+            val entradasNovas = novosDaLista
+                .filter { !it.ehSaida && it.estaRealizado }
+                .sumOf { it.valor }
+            val saidasNovas = novosDaLista
+                .filter { it.ehSaida && it.estaRealizado }
+                .sumOf { it.valor }
+
+            val totalEntradas = (existente?.totalEntradas ?: 0.0) + entradasNovas
+            val totalSaidas = (existente?.totalSaidas ?: 0.0) + saidasNovas
+            val primeiraData = novosDaLista.minOf { it.toLocalDateTime().toLocalDate() }
+            val ultimaData = novosDaLista.maxOf { it.toLocalDateTime().toLocalDate() }
+            val ano = primeiraData.year
             val trimestre = ((primeiraData.monthValue - 1) / 3) + 1
 
-            val totalEntradas = lista.filter { !it.ehSaida && it.estaRealizado }.sumOf { it.valor }
-            val totalSaidas = lista.filter { it.ehSaida && it.estaRealizado }.sumOf { it.valor }
+            val dataInicioExistente = existente?.dataInicioIso
+                ?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { LocalDate.parse(it, formatoIso) }.getOrNull() }
+            val dataFimExistente = existente?.dataFimIso
+                ?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { LocalDate.parse(it, formatoIso) }.getOrNull() }
 
-            val resumo = ResumoTrimestral(
+            val dataInicioFinal = listOfNotNull(dataInicioExistente, primeiraData).minOrNull() ?: primeiraData
+            val dataFimFinal = listOfNotNull(dataFimExistente, ultimaData).maxOrNull() ?: ultimaData
+
+            val idsNovos = novosDaLista.map { it.id }
+            val resumoAtualizado = ResumoTrimestral(
                 id = chave,
-                rotulo = "${trimestre}º Trimestre de ${primeiraData.year}",
-                ano = primeiraData.year,
+                rotulo = "${trimestre}º Trimestre de $ano",
+                ano = ano,
                 trimestre = trimestre,
                 totalEntradas = totalEntradas,
                 totalSaidas = totalSaidas,
                 saldoLiquido = totalEntradas - totalSaidas,
-                quantidadeLancamentos = lista.size,
-                dataInicioIso = primeiraData.format(formatoIso),
-                dataFimIso = ultimaData.format(formatoIso),
-                exportadoEmEpochMs = System.currentTimeMillis()
+                quantidadeLancamentos = (existente?.quantidadeLancamentos ?: 0) + novosDaLista.size,
+                dataInicioIso = dataInicioFinal.format(formatoIso),
+                dataFimIso = dataFimFinal.format(formatoIso),
+                exportadoEmEpochMs = System.currentTimeMillis(),
+                idsConsolidados = (idsJaConsolidados + idsNovos).toList()
             )
 
-            colecaoResumos(uid)
-                .document(chave)
-                .set(resumo)
-                .await()
+            docRef.set(resumoAtualizado).await()
 
-            ultimoExportado = resumo
+            ultimoExportado = resumoAtualizado
+            idsParaExpurgar.addAll(lista.map { it.id }.filter { it.isNotBlank() })
         }
 
-        ultimoExportado
+        // Os cancelados antigos só são liberados para expurgo após o sucesso de todos os commits.
+        idsParaExpurgar.addAll(canceladosAntigosIds)
+
+        ResultadoConsolidacao(
+            ultimoResumo = ultimoExportado,
+            idsParaExpurgar = idsParaExpurgar.distinct()
+        )
     }
 }
