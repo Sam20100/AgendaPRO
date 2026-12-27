@@ -61,6 +61,8 @@ android {
         release {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
+                enableV1Signing = true
+                enableV2Signing = true
             }
             isMinifyEnabled = true
             isShrinkResources = true
