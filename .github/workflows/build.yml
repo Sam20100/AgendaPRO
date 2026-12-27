@@ -54,6 +54,15 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug --no-daemon
+      - name: Auditar APK (versionCode e SHA-256)
+        run: |
+          APK=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
+          BUILD_TOOLS=$(find "${ANDROID_HOME}/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          echo "=== Metadados (package e versionCode) ==="
+          "$BUILD_TOOLS/aapt2" dump badging "$APK" | grep "^package:"
+          echo "=== Assinatura Real (v1/v2/v3) ==="
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | grep "certificate SHA-256 digest"
+
 
       - name: Extrair Versão e Renomear APK
         id: versionar
