@@ -14,6 +14,7 @@ val localProperties = Properties().apply {
     }
 }
 
+val isCi = System.getenv("GITHUB_ACTIONS") == "true"
 val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 val rawGeminiApiKey = (
     localProperties.getProperty("GEMINI_API_KEY")
@@ -21,13 +22,29 @@ val rawGeminiApiKey = (
         ?: ""
     ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
 
-val releaseKeystoreFile = rootProject.file("app/agendapro-release.jks")
-val keystorePassword = System.getenv("KEYSTORE_PASSWORD").orEmpty()
-val keyAliasEnv = System.getenv("KEY_ALIAS").orEmpty().ifBlank { "agendapro" }
-val keyPasswordEnv = System.getenv("KEY_PASSWORD").orEmpty()
+// Resolve o caminho da keystore via KEYSTORE_PATH (prioridade) ou caminho padrão
+val keystorePathEnv = System.getenv("KEYSTORE_PATH")?.trim().orEmpty()
+val releaseKeystoreFile = if (keystorePathEnv.isNotBlank()) {
+    file(keystorePathEnv)
+} else {
+    rootProject.file("app/agendapro-release.jks")
+}
+
+val keystorePassword = System.getenv("KEYSTORE_PASSWORD")?.trim().orEmpty()
+val keyAliasEnv = System.getenv("KEY_ALIAS")?.trim().orEmpty().ifBlank { "agendapro" }
+val keyPasswordEnv = System.getenv("KEY_PASSWORD")?.trim().orEmpty()
+
 val hasReleaseSigning = releaseKeystoreFile.exists() &&
     keystorePassword.isNotBlank() &&
     keyPasswordEnv.isNotBlank()
+
+// Blindagem no CI: impede que o GitHub Actions gere APK com chave temporária
+if (isCi && !hasReleaseSigning) {
+    throw GradleException(
+        "Assinatura fixa ausente no CI! Verifique se KEYSTORE_PATH/app/agendapro-release.jks, " +
+            "KEYSTORE_PASSWORD, KEY_ALIAS e KEY_PASSWORD estão configurados corretamente."
+    )
+}
 
 android {
     namespace = "br.com.agendapro"
@@ -38,7 +55,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = maxOf(ciRunNumber, 8)
-        versionName = "1.3.7"
+        versionName = "1.3.8"
 
         buildConfigField("String", "GEMINI_API_KEY", "\"$rawGeminiApiKey\"")
     }
@@ -56,6 +73,9 @@ android {
 
     buildTypes {
         debug {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
         }
         release {
