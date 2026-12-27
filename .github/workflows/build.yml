@@ -34,39 +34,66 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+
           printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+
           CLEAN_KEY=$(printf '%s' "$GEMINI_API_KEY" | tr -d '[:space:]')
           if [ -z "$CLEAN_KEY" ]; then
-            echo "ERRO: O secret GEMINI_API_KEY está vazio no GitHub!"
+            echo "::error::O secret GEMINI_API_KEY está vazio no GitHub!"
             exit 1
           fi
           echo "GEMINI_API_KEY=$CLEAN_KEY" > local.properties
 
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/agendapro-release.jks
-            echo "Keystore fixa restaurada com sucesso."
+          for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Secret obrigatório ausente ou vazio: $var"
+              exit 1
+            fi
+          done
+
+          KEYSTORE_FILE="${GITHUB_WORKSPACE}/app/agendapro-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE"
+
+          if [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "::error::Falha ao decodificar a keystore (arquivo vazio)."
+            exit 1
           fi
+
+          # Valida senha e alias antes de compilar
+          keytool -list -keystore "$KEYSTORE_FILE" -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" > /dev/null
+          echo "Keystore fixa restaurada e validada em: $KEYSTORE_FILE"
 
       - name: Compilar APK Assinado
         env:
+          KEYSTORE_PATH: ${{ github.workspace }}/app/agendapro-release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug --no-daemon
+
       - name: Auditar APK (versionCode e SHA-256)
         run: |
-          APK=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          if [ -z "$APK" ] || [ ! -s "$APK" ]; then
+            echo "::error::APK de debug não encontrado."
+            exit 1
+          fi
           BUILD_TOOLS=$(find "${ANDROID_HOME}/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
           echo "=== Metadados (package e versionCode) ==="
           "$BUILD_TOOLS/aapt2" dump badging "$APK" | grep "^package:"
           echo "=== Assinatura Real (v1/v2/v3) ==="
           "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | grep "certificate SHA-256 digest"
 
-
       - name: Extrair Versão e Renomear APK
         id: versionar
         run: |
+          set -euo pipefail
           APP_VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
           if [ -z "$APP_VERSION" ]; then
             APP_VERSION="1.0.8"
@@ -89,3 +116,7 @@ jobs:
         with:
           files: dist/AgendaPro-v${{ steps.versionar.outputs.app_version }}.apk
           generate_release_notes: true
+
+      - name: Remover Keystore Temporária
+        if: always()
+        run: rm -f "${GITHUB_WORKSPACE}/app/agendapro-release.jks"
